@@ -116,8 +116,8 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         leftMargin=16 * mm,
         topMargin=18 * mm,
         bottomMargin=16 * mm,
-        title="LCW 中文写作自检报告",
-        author="LCW Writing Check",
+        title="橘子中文写作自检报告",
+        author="橘子中文写作自检",
     )
 
     content_width = doc.width - 12
@@ -185,7 +185,7 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         meta_data = [
             [paragraph(f"生成时间：{detection_time}", meta_style), paragraph(f"来源文档：{title}", meta_style)],
             [paragraph(f"作者：{author}", meta_style), paragraph("分析类型：确定性本地规则", meta_style)],
-            [paragraph(f"引擎：LCW Writing Check · 语言范围：{scope}", meta_style), ""],
+            [paragraph(f"引擎：橘子中文写作自检 · 语言范围：{scope}", meta_style), ""],
         ]
         inner_width = content_width - 4 * mm - 16
         meta_table = Table(meta_data, colWidths=[inner_width * 0.38, inner_width * 0.62], hAlign="LEFT")
@@ -207,7 +207,7 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         content = [
             pill("文本特征诊断", blue_dark, colors.white),
             Spacer(1, 2.5 * mm),
-            Paragraph("LCW 中文写作自检报告", title_style),
+            Paragraph("橘子中文写作自检报告", title_style),
             Paragraph("本机离线分析 · 颜色仅表示本地风格提示，不鉴定作者", subtitle_style),
             Spacer(1, 3 * mm),
             meta_table,
@@ -379,7 +379,7 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         canvas_obj.line(0, page_h - header_h, page_w, page_h - header_h)
         canvas_obj.setFont(font_name, 7.6)
         canvas_obj.setFillColor(blue_dark)
-        canvas_obj.drawString(doc_obj.leftMargin, page_h - 5.6 * mm, "LCW Writing Check")
+        canvas_obj.drawString(doc_obj.leftMargin, page_h - 5.6 * mm, "橘子中文写作自检")
         canvas_obj.setFillColor(muted)
         canvas_obj.drawRightString(page_w - doc_obj.rightMargin, page_h - 5.6 * mm, f"第 {doc_obj.page} 页")
         footer_y = 10 * mm
@@ -388,7 +388,7 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         canvas_obj.line(doc_obj.leftMargin, footer_y + 4, page_w - doc_obj.rightMargin, footer_y + 4)
         canvas_obj.setFont(font_name, 7.5)
         canvas_obj.setFillColor(muted)
-        canvas_obj.drawString(doc_obj.leftMargin, footer_y - 1, "LCW · 风格提示分不是 AI 生成概率")
+        canvas_obj.drawString(doc_obj.leftMargin, footer_y - 1, "橘子中文写作自检 · 风格提示分不是 AI 生成概率")
         canvas_obj.drawRightString(page_w - doc_obj.rightMargin, footer_y - 1, f"第 {doc_obj.page} 页")
         canvas_obj.restoreState()
 

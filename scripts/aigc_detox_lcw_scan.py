@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""LCW Writing Check | local, read-only rule-based writing review.
+"""橘子中文写作自检 | local, read-only rule-based writing review.
 Derived scanner includes MIT-licensed code; see LICENSE and NOTICE.
 Only the explicitly selected document is opened for analysis.
 """
@@ -909,7 +909,7 @@ def local_html(scan: dict, rows: list[dict], summary: dict) -> str:
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} · LCW 中文写作自检</title><style>
+<title>{title} · 橘子中文写作自检</title><style>
 *{{box-sizing:border-box}} body{{margin:0;background:#f3f5f6;color:#172d33;font:16px/1.7 'Microsoft YaHei',sans-serif}}
 main{{width:min(94%,940px);margin:36px auto 80px}} h1{{font-size:clamp(22px,4vw,34px);line-height:1.4;margin:8px 0 12px;overflow-wrap:anywhere}}
 small,aside{{display:block;color:#51676e;font-size:14px}} .panel,article{{background:white;border:1px solid #dbe2e4;border-radius:10px;padding:20px;margin:12px 0}}
@@ -922,7 +922,7 @@ b{{color:var(--line);padding-right:12px}}p{{background:var(--tint);padding:12px;
 button{{border:1px solid #b5c4c7;background:#fff;color:#284b55;border-radius:5px;padding:7px 12px;margin:6px 3px;cursor:pointer}}
 button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px}}summary{{cursor:pointer}}
 @media print{{main{{width:100%;margin:0}}article,article[hidden]{{display:block;break-inside:avoid}}button{{display:none}}body{{background:white}}}}
-</style><main><aside>LCW　/　论文自检　·　规则提示 · 离线检测　·　{esc(scan["createdAt"][:10])}</aside>
+</style><main><aside>橘子中文写作自检　·　规则提示 · 离线检测　·　{esc(scan["createdAt"][:10])}</aside>
 <h1>{title}</h1><aside>{summary["totalChars"]:,} 个正文字符　·　{summary["paragraphCount"]} 个正文段落　·　{summary["fragmentCount"]} 个片段</aside>
 <section class="panel"><div class="metrics"><div>全文风格提示分<strong>{summary["styleScore"]*100:.1f} / 100</strong></div>
 <div>高风险字符占比<strong>{percent(counts["high"]/summary["totalChars"])}</strong></div>

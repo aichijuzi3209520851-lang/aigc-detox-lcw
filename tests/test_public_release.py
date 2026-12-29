@@ -164,7 +164,7 @@ def test_long_pdf_positions_and_page_bounds(tmp_path):
                             # the top edge. All actual report content retains the
                             # normal safe margins; nothing may cross the banner.
                             if y0 < 15:
-                                assert (norm(span["text"]) == "LCWWritingCheck" or
+                                assert (norm(span["text"]) == "橘子中文写作自检" or
                                         re.fullmatch(r"第\d+页",norm(span["text"])))
                                 assert y0>=5 and y1<=26
                             else:

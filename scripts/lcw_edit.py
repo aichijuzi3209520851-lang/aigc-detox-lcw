@@ -39,7 +39,7 @@ from lcw_io import require_distinct_output
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 IGNORABLE_RE = re.compile(r"(?:\s| |​|‌|‍|⁠|⁣)")
 MIN_EQUAL_RUN = 3  # equal stretches shorter than this between two edits are folded into one edit
-REVISION_AUTHOR = "LCW Writing Check"
+REVISION_AUTHOR = "橘子中文写作自检"
 
 
 @dataclass
