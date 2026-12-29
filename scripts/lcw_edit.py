@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Apply user-confirmed aigc-detox-lcw replacements to a new DOCX file.
+"""Apply explicitly approved LCW editing plans to a new DOCX copy.
 
 The script does not call AI. It only validates and applies replacement JSON
-created by the assistant after the user has approved the changes.
+containing exact revisions independently authored/approved by the user. No text is generated.
 
 Replacements are applied as a character-level diff inside the matched paragraph:
 unchanged characters keep their original runs, so formatting (bold, superscript
@@ -18,8 +18,9 @@ import argparse
 import copy
 import difflib
 import json
+import io
+import hashlib
 import re
-import shutil
 import sys
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -30,12 +31,15 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from aigc_detox_lcw_scan import iter_body_paragraph_elements, paragraph_units, w_tag  # noqa: E402
+from aigc_detox_lcw_scan import iter_body_paragraph_elements, paragraph_units, w_tag, ensure_local_path, USE_NOTICE, PRIVACY_NOTICE  # noqa: E402
+
+from lcw_facts import difference
+from lcw_io import require_distinct_output
 
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 IGNORABLE_RE = re.compile(r"(?:\s| |​|‌|‍|⁠|⁣)")
 MIN_EQUAL_RUN = 3  # equal stretches shorter than this between two edits are folded into one edit
-REVISION_AUTHOR = "aigc-detox-lcw"
+REVISION_AUTHOR = "LCW Writing Check"
 
 
 @dataclass
@@ -45,17 +49,12 @@ class Replacement:
     chunkId: str = ""
     reason: str = ""
     occurrence: int | None = None
-    allowNumberChange: bool = False
-
-
-def load_json(path: Path) -> Any:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
+    protectTerms: tuple[str, ...] = ()
 
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2)
         handle.write("\n")
 
@@ -68,21 +67,28 @@ def normalize_replacements(payload: Any) -> list[Replacement]:
     for index, item in enumerate(raw, start=1):
         if not isinstance(item, dict):
             raise ValueError(f"replacement #{index} must be an object")
-        source = str(item.get("sourceText") or item.get("source") or "").strip()
-        replacement = str(item.get("replacementText") or item.get("replacement") or "").strip()
-        if not source:
+        source = item.get("sourceText",item.get("source"))
+        replacement = item.get("replacementText",item.get("replacement"))
+        if not isinstance(source,str) or not source.strip():
             raise ValueError(f"replacement #{index} missing sourceText")
-        if not replacement:
+        if not isinstance(replacement,str) or not replacement.strip():
             raise ValueError(f"replacement #{index} missing replacementText")
+        terms = item.get("protectTerms", [])
+        if not isinstance(terms, list) or not all(isinstance(t, str) for t in terms):
+            raise ValueError("protectTerms must be a list of strings")
+        if item.get("allowNumberChange"):
+            raise ValueError("公开版不自动改动数字或单位；实际事实更正请作者亲自修改")
         occurrence = item.get("occurrence")
+        if occurrence is not None and (type(occurrence) is not int or occurrence < 1):
+            raise ValueError("occurrence 必须为从1开始的整数")
         replacements.append(
             Replacement(
                 sourceText=source,
                 replacementText=replacement,
                 chunkId=str(item.get("chunkId") or "").strip(),
                 reason=str(item.get("reason") or "").strip(),
-                occurrence=int(occurrence) if occurrence is not None and str(occurrence).strip() else None,
-                allowNumberChange=bool(item.get("allowNumberChange")),
+                occurrence=occurrence,
+                protectTerms=tuple(terms),
             )
         )
     return replacements
@@ -92,29 +98,9 @@ def normalize_for_match(text: str) -> str:
     return IGNORABLE_RE.sub("", text or "")
 
 
-CITATION_RE = re.compile(r"\[\d+(?:\s*[-–,，、]\s*\d+)*\]")
-
-
-def citation_marks(text: str) -> set[str]:
-    return set(CITATION_RE.findall(text or ""))
-
-
-def validate_replacement_citations(item: Replacement) -> list[str]:
-    required = citation_marks(item.sourceText)
-    current = citation_marks(item.replacementText)
-    missing = sorted(required - current)
-    return missing
-
-
-def number_tokens(text: str) -> set[str]:
-    return set(re.findall(r"\d+(?:\.\d+)?", CITATION_RE.sub(" ", text or "")))
-
-
-def validate_replacement_numbers(item: Replacement) -> list[str]:
-    """Numbers are facts: a rewrite must keep every number of the source unless explicitly allowed."""
-    if item.allowNumberChange:
-        return []
-    return sorted(number_tokens(item.sourceText) - number_tokens(item.replacementText), key=lambda n: (len(n), n))
+def replacement_check(item: Replacement) -> dict:
+    diff=difference(item.sourceText,item.replacementText,item.protectTerms)
+    return {k:v for k,v in diff.items() if k.startswith(("lost","added")) and isinstance(v,list) and v}
 
 
 # ---------------------------------------------------------------------------
@@ -148,20 +134,18 @@ def locate_span(units: list[tuple[str, Any, int]], source: str) -> tuple[int, in
 
 
 def find_matches(document: Any, item: Replacement) -> list[dict[str, Any]]:
-    matches: list[dict[str, Any]] = []
+    matches=[]
+    compact_source=normalize_for_match(item.sourceText)
     for paragraph_index, paragraph in enumerate(all_paragraphs(document)):
-        units = paragraph_units(paragraph)
-        text = units_text(units)
-        if not text.strip():
+        units=paragraph_units(paragraph)
+        text=units_text(units)
+        span=locate_span(units,item.sourceText)
+        if span is None:
             continue
-        if locate_span(units, item.sourceText) is not None:
-            matches.append(
-                {
-                    "paragraphIndex": paragraph_index,
-                    "direct": item.sourceText in text,
-                    "paragraphText": text,
-                }
-            )
+        compact=normalize_for_match(text)
+        first=compact.find(compact_source)
+        repeated=first>=0 and compact.find(compact_source,first+1)>=0
+        matches.append({"paragraphIndex":paragraph_index,"start":span[0],"end":span[1],"ambiguousWithinParagraph":repeated})
     return matches
 
 
@@ -399,176 +383,164 @@ def apply_to_paragraph(
 # ---------------------------------------------------------------------------
 
 
-def open_document(path: Path) -> Any:
-    try:
-        from docx import Document  # type: ignore
-    except Exception as exc:  # pragma: no cover - depends on optional package
-        raise RuntimeError("python-docx is required: python -m pip install python-docx") from exc
-    return Document(str(path))
+
+def read_inputs(source: Path, plan: Path, protect=()):
+    from docx import Document
+    source,plan=ensure_local_path(source),ensure_local_path(plan)
+    if source.suffix.lower()!=".docx" or plan.suffix.lower()!=".json":
+        raise ValueError("只接受本地 DOCX 原稿和明确的 JSON 修改计划")
+    source_bytes,plan_bytes=source.read_bytes(),plan.read_bytes()
+    items=normalize_replacements(json.loads(plan_bytes.decode("utf-8-sig")))
+    if not items:
+        raise ValueError("修改计划为空")
+    all_terms=tuple(sorted(set(protect).union(*(item.protectTerms for item in items))))
+    for item in items:
+        item.protectTerms=all_terms
+    return Document(io.BytesIO(source_bytes)),items,hashlib.sha256(source_bytes).hexdigest(),hashlib.sha256(plan_bytes).hexdigest()
 
 
-def dry_run(source_docx: Path, replacements_path: Path) -> dict[str, Any]:
-    document = open_document(source_docx)
-    replacements = normalize_replacements(load_json(replacements_path))
-    items = []
-    for item in replacements:
-        matches = find_matches(document, item)
-        missing_citations = validate_replacement_citations(item)
-        missing_numbers = validate_replacement_numbers(item)
-        unique = len(matches) == 1 or (item.occurrence is not None and 1 <= item.occurrence <= len(matches))
-        items.append(
-            {
-                "chunkId": item.chunkId,
-                "matchCount": len(matches),
-                "missingCitations": missing_citations,
-                "missingNumbers": missing_numbers,
-                "willApply": unique and not missing_citations and not missing_numbers,
-                "matches": matches[:5],
-            }
-        )
-    return {
-        "sourcePath": str(source_docx.resolve()),
-        "replacementPath": str(replacements_path.resolve()),
-        "total": len(items),
-        "applicable": sum(1 for item in items if item["willApply"]),
-        "items": items,
-    }
-
-
-def apply_replacements(
-    source_docx: Path,
-    replacements_path: Path,
-    output_docx: Path,
-    dry_run_only: bool = False,
-    track_changes: bool = False,
-) -> dict[str, Any]:
-    preview = dry_run(source_docx, replacements_path)
-    if dry_run_only:
-        return preview
-    if output_docx.resolve() == source_docx.resolve():
-        raise ValueError("--out must be a new file; aigc-detox-lcw never modifies the original DOCX in place")
-
-    replacements = normalize_replacements(load_json(replacements_path))
-    skipped = []
-    applied = []
-    output_docx.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(source_docx, output_docx)
-    document = open_document(output_docx)
-    revisions = RevisionIds(document) if track_changes else None
-
-    for item in replacements:
-        missing = validate_replacement_citations(item)
-        if missing:
-            skipped.append({"chunkId": item.chunkId, "reason": f"missing citation marks: {', '.join(missing)}"})
-            continue
-        missing_numbers = validate_replacement_numbers(item)
-        if missing_numbers:
-            skipped.append(
-                {
-                    "chunkId": item.chunkId,
-                    "reason": f"missing numbers: {', '.join(missing_numbers)} (set allowNumberChange only if the user approved it)",
-                }
-            )
-            continue
-
-        matches = find_matches(document, item)
+def preview_plan(doc, replacements):
+    items=[]
+    selected=[]
+    for index,item in enumerate(replacements,1):
+        issues=list(replacement_check(item))
+        matches=find_matches(doc,item)
         if not matches:
-            skipped.append({"chunkId": item.chunkId, "reason": "sourceText not found"})
-            continue
-        if item.occurrence is not None and (item.occurrence < 1 or item.occurrence > len(matches)):
-            skipped.append({"chunkId": item.chunkId, "reason": "occurrence out of range"})
-            continue
-        if item.occurrence is None and len(matches) > 1:
-            skipped.append({"chunkId": item.chunkId, "reason": "sourceText matched multiple paragraphs; set occurrence to apply deterministically"})
-            continue
-
-        target_index = matches[(item.occurrence or 1) - 1]["paragraphIndex"]
-        paragraph = all_paragraphs(document)[target_index]
-        if not apply_to_paragraph(paragraph, item.sourceText, item.replacementText, revisions):
-            skipped.append({"chunkId": item.chunkId, "reason": "replacement failed"})
-            continue
-        applied.append({"chunkId": item.chunkId, "paragraphIndex": target_index})
-
-    document.save(str(output_docx))
-    return {
-        "sourcePath": str(source_docx.resolve()),
-        "outputPath": str(output_docx.resolve()),
-        "replacementPath": str(replacements_path.resolve()),
-        "trackChanges": track_changes,
-        "appliedCount": len(applied),
-        "skippedCount": len(skipped),
-        "applied": applied,
-        "skipped": skipped,
-        "note": (
-            "Edits are written as Word tracked changes by aigc-detox-lcw; review and accept/reject them in Word."
-            if track_changes
-            else "Only the changed characters were rewritten; the rest of each paragraph keeps its runs and formatting. Review the output DOCX before final use."
-        ),
-    }
+            issues.append("source_not_found")
+        elif item.occurrence is None and len(matches)>1:
+            issues.append("multiple_paragraphs")
+        elif item.occurrence is not None and item.occurrence>len(matches):
+            issues.append("occurrence_out_of_range")
+        chosen=None
+        if not issues:
+            chosen=matches[(item.occurrence or 1)-1]
+            if chosen["ambiguousWithinParagraph"]:
+                issues.append("ambiguous_within_paragraph")
+            # Validate actual matched text as well as the approved plan text.
+            units=paragraph_units(all_paragraphs(doc)[chosen["paragraphIndex"]])
+            actual=units_text(units[chosen["start"]:chosen["end"]])
+            check=Replacement(actual,item.replacementText,protectTerms=item.protectTerms)
+            issues.extend(k for k in replacement_check(check) if k not in issues)
+            # A tiny substring can be part of a protected quantity, citation or
+            # term (e.g. "mm" next to "12.5", "[" in "[1]"). Audit the full paragraph.
+            full=units_text(units)
+            expected=full[:chosen["start"]]+item.replacementText+full[chosen["end"]:]
+            paragraph_check=Replacement(full,expected,protectTerms=item.protectTerms)
+            issues.extend(k for k in replacement_check(paragraph_check) if k not in issues)
+            if any(chosen["paragraphIndex"]==prior["paragraphIndex"] and
+                   max(chosen["start"],prior["start"])<min(chosen["end"],prior["end"])
+                   for prior in selected):
+                issues.append("overlapping_revisions")
+            if not issues:
+                selected.append(chosen)
+        items.append({"index":index,"matchCount":len(matches),"selected":chosen,
+                      "issues":issues,"willApply":not issues})
+    return {"total":len(items),"applicable":sum(r["willApply"] for r in items),"items":items}
 
 
-def command_dry_run(args: argparse.Namespace) -> int:
-    output = dry_run(Path(args.docx), Path(args.replacements_json))
-    if args.out_json:
-        write_json(Path(args.out_json), output)
-    print(json.dumps(output, ensure_ascii=False, indent=2))
-    return 0
+def dry_run(source: Path,plan: Path,protect=()):
+    doc,replacements,source_sha,plan_sha=read_inputs(source,plan,protect)
+    return preview_plan(doc,replacements)|{"sourceSha256":source_sha,"planSha256":plan_sha,
+            "note":"仅预览准确匹配位置和事实护栏，不能核实事实真伪或语义等价；请作者审阅。无原稿或替换文本回显。"}
 
 
-def command_apply(args: argparse.Namespace) -> int:
-    output = apply_replacements(
-        Path(args.docx),
-        Path(args.replacements_json),
-        Path(args.out),
-        dry_run_only=False,
-        track_changes=args.track_changes,
-    )
-    if args.out_json:
-        write_json(Path(args.out_json), output)
-    print(json.dumps(output, ensure_ascii=False, indent=2))
-    return 0
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Apply user-confirmed aigc-detox-lcw replacements to a new DOCX")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    dry = sub.add_parser("dry-run", help="validate replacement matching without writing DOCX")
-    dry.add_argument("docx")
-    dry.add_argument("replacements_json")
-    dry.add_argument("--out-json")
-    dry.set_defaults(func=command_dry_run)
-
-    apply = sub.add_parser("apply", help="apply replacements to a new DOCX")
-    apply.add_argument("docx")
-    apply.add_argument("replacements_json")
-    apply.add_argument("--out", required=True, help="new DOCX path (must differ from the source)")
-    apply.add_argument("--out-json", help="write apply summary JSON")
-    apply.add_argument("--track-changes", action="store_true", help="write edits as Word tracked changes (w:ins/w:del)")
-    apply.set_defaults(func=command_apply)
-
-    return parser
-
-
-def force_utf8_stdout() -> None:
-    """Windows 控制台默认 GBK，中文报告会变乱码。"""
-    for stream in (sys.stdout, sys.stderr):
-        try:
-            stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
-        except Exception:
-            pass
-
-
-def main(argv: list[str] | None = None) -> int:
-    force_utf8_stdout()
-    parser = build_parser()
-    args = parser.parse_args(argv)
+def apply_replacements(source: Path,plan: Path,output: Path,*,confirmed=False,
+                       track_changes=False,protect=(),source_hash=None,plan_hash=None):
+    if not confirmed:
+        raise ValueError("必须先人工确认每项修改，并使用 --confirmed 才能另存副本")
+    source,plan,output=map(ensure_local_path,(source,plan,output))
+    if output.suffix.lower()!=".docx":
+        raise ValueError("新副本必须为 DOCX")
+    require_distinct_output(output,source,plan,fresh=True)
+    doc,replacements,source_sha,plan_sha=read_inputs(source,plan,protect)
+    if source_hash is not None and source_hash.lower()!=source_sha:
+        raise ValueError("原稿与已核对预览的 SHA256 不一致，请重新预览")
+    if plan_hash is not None and plan_hash.lower()!=plan_sha:
+        raise ValueError("修改计划与已核对预览的 SHA256 不一致，请重新预览")
+    preview=preview_plan(doc,replacements)
+    if preview["applicable"]!=preview["total"]:
+        raise ValueError("部分修改无法安全匹配或改变了受保护事实；未写出副本，请先查看 dry-run")
+    revisions=RevisionIds(doc) if track_changes else None
+    # Check the entire plan in memory. Any failure is transactional: no partial copy.
+    for item,row in zip(replacements,preview["items"],strict=True):
+        index=row["selected"]["paragraphIndex"]
+        paragraph=all_paragraphs(doc)[index]
+        units=paragraph_units(paragraph)
+        span=locate_span(units,item.sourceText)
+        text=units_text(units)
+        compact=normalize_for_match(text); sought=normalize_for_match(item.sourceText)
+        first=compact.find(sought)
+        if span is None or first<0 or compact.find(sought,first+1)>=0:
+            raise ValueError("后续修改位置冲突；未写出副本")
+        start,end=span
+        expected=text[:start]+item.replacementText+text[end:]
+        if replacement_check(Replacement(text,expected,protectTerms=item.protectTerms)):
+            raise ValueError("更新后段落中的保护内容会改变；未写出副本")
+        if not apply_to_paragraph(paragraph,item.sourceText,item.replacementText,revisions):
+            raise ValueError("修改失败；未写出副本")
+        if units_text(paragraph_units(paragraph))!=expected:
+            raise ValueError("修改后的可见原文与确认计划不符；未写出副本")
+    output.parent.mkdir(parents=True,exist_ok=True)
+    # Exclusive create guards against accidental overwrite even between checks.
     try:
-        return int(args.func(args))
+        handle=output.open("xb")
+    except FileExistsError:
+        raise ValueError("新副本路径已存在，请另取文件名")
+    try:
+        with handle:
+            doc.save(handle)
+    except BaseException:
+        output.unlink(missing_ok=True)  # only our own freshly created incomplete output
+        raise
+    return {"appliedCount":preview["total"],"skippedCount":0,"outputPath":str(output),
+            "sourceSha256":source_sha,"planSha256":plan_sha,"trackChanges":track_changes,
+            "note":"仅应用已确认的具体文字，不生成内容、不保证分数变化；请阅读全文并核对事实。"}
+
+
+def force_utf8_stdout():
+    for stream in (sys.stdout,sys.stderr):
+        try:stream.reconfigure(encoding="utf-8",errors="replace")
+        except Exception:pass
+
+
+def main(argv=None):
+    force_utf8_stdout()
+    parser=argparse.ArgumentParser(description="预览及另存作者批准的具体表述修改；不自动写作或优化检测分数")
+    subs=parser.add_subparsers(dest="command",required=True)
+    for name in ("dry-run","apply"):
+        cmd=subs.add_parser(name)
+        cmd.add_argument("docx",type=Path);cmd.add_argument("plan",type=Path)
+        cmd.add_argument("--protect-terms",nargs="+",default=[])
+        cmd.add_argument("--out-json",type=Path)
+        if name=="apply":
+            cmd.add_argument("--out",type=Path,required=True)
+            cmd.add_argument("--confirmed",action="store_true")
+            cmd.add_argument("--track-changes",action="store_true")
+            cmd.add_argument("--expected-source-sha256")
+            cmd.add_argument("--expected-plan-sha256")
+    args=parser.parse_args(argv)
+    print("可选编辑辅助只执行你批准的具体替换；不代写、不担保检测结果。请先阅读全文并核对事实。",file=sys.stderr)
+    print(PRIVACY_NOTICE,file=sys.stderr)
+    try:
+        source,plan=map(ensure_local_path,(args.docx,args.plan))
+        out_json=ensure_local_path(args.out_json) if args.out_json else None
+        if args.command=="dry-run":
+            require_distinct_output(out_json,source,plan,fresh=True)
+            result=dry_run(source,plan,args.protect_terms)
+        else:
+            out=ensure_local_path(args.out)
+            require_distinct_output(out_json,source,plan,out,fresh=True)
+            result=apply_replacements(source,plan,out,confirmed=args.confirmed,
+                track_changes=args.track_changes,protect=args.protect_terms,
+                source_hash=args.expected_source_sha256,plan_hash=args.expected_plan_sha256)
+        if out_json:
+            write_json(out_json,result)
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+        return 1 if args.command=="dry-run" and result["applicable"]!=result["total"] else 0
     except Exception as exc:
-        print(f"aigc-detox-lcw rewrite error: {exc}", file=sys.stderr)
+        print(f"未完成：{exc}",file=sys.stderr)
         return 1
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     raise SystemExit(main())

@@ -1,6 +1,14 @@
+# Stable text/blob bytes for RELEASE-MANIFEST.sha256.
 * text=auto
-*.py   text eol=lf
-*.md   text eol=lf
-LICENSE text eol=lf
-.gitignore text eol=lf
+*.md text eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.txt text eol=lf
+*.html text eol=lf
+*.sha256 text eol=lf
 .gitattributes text eol=lf
+.gitignore text eol=lf
+# Keep native Windows launcher bytes and binary examples exactly as verified.
+*.cmd -text
+*.docx binary
+*.png binary

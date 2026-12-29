@@ -1,0 +1,4 @@
+# Optional verification dependencies, not needed for normal detection.
+-r requirements.txt
+pytest==9.2.0
+PyMuPDF==1.28.2

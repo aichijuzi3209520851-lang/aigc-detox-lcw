@@ -1,17 +1,31 @@
-__pycache__/
-*.py[cod]
-*.egg-info/
-.venv/
-venv/
-.DS_Store
-Thumbs.db
-
-# 运行产物：报告、扫描中间结果、改写输出
+# Generated and potentially private material is not source.
 report/
-*-report-*.html
-*-report-*.pdf
-*-summary-*.json
-scan.json
-results.json
-repl.json
-*.diff.json
+output/
+private/
+*.docx
+*.docm
+*.pdf
+*.html
+*.zip
+*.json
+*.jsonl
+*.csv
+*.log
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bin
+*.safetensors
+*.pt
+*.pth
+.env
+__pycache__/
+.pytest_cache/
+.venv/
+*.pyc
+# The sole in-tree document/report examples are synthetic.
+!configs/lcw_rules.json
+!examples/合成演示文稿.docx
+!examples/合成演示报告.html
+!docs/报告预览.png

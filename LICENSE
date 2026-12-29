@@ -1,6 +1,13 @@
-MIT License
+LCW Chinese Writing Check — license and attribution
+
+1. Project-authored materials
 
 Copyright (c) 2026 lcw (爱吃橘子)
+
+The following original permission and notice are retained together with
+the project author's additional non-commercial condition below.
+
+MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -20,64 +27,64 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----
+Additional non-commercial condition for lcw-authored project materials:
+The project author makes original project-specific materials available for
+personal, educational and research use only. Commercial use of those
+materials requires prior written permission from lcw. This condition does
+not apply to portions separately licensed under an upstream MIT license,
+does not revoke or limit permissions granted by upstream authors, and does
+not impose additional conditions on those authors' own works.
 
-## Additional Use Restriction (non-commercial)
+Because of this additional condition, the combined distribution should not
+be represented as a standard unmodified MIT-licensed or OSI-approved
+open-source product. Nothing in these terms excludes rights or liabilities
+that cannot lawfully be excluded.
 
-The MIT grant above is subject to the following project-level restriction,
-which the author of this project applies to this combined work:
+2. Upstream MIT-licensed materials
 
-THIS PROJECT IS PROVIDED FOR PERSONAL, EDUCATIONAL AND RESEARCH USE ONLY.
-COMMERCIAL USE IS NOT PERMITTED without prior written permission from the
-author (lcw) and from the authors of the upstream projects listed below.
+Copyright (c) 2026 HoneyMeta and AI-check contributors
+Project: https://github.com/HoneyMeta/ai-check-skills
 
-Prohibited without written permission includes, but is not limited to:
-selling this software or any derivative of it; bundling it into a commercial
-product or paid SaaS; using it to provide paid thesis-rewriting or
-"AI-rate-reduction" services; and including it in paid training courses.
+Copyright (c) 2025 redbaronyyyyy-eng
+Project: https://github.com/redbaronyyyyy-eng/humanizer-zh-academic
 
-Where this restriction conflicts with the MIT grant, the stricter term
-governs. This restriction does not alter, limit, or revoke any rights granted
-to you by the upstream authors under their own MIT licenses.
+Copyright (c) 2026 free-revalution
+Project: https://github.com/free-revalution/AIGC-Detector-Pro
+Additional acknowledgment: Thundercup
 
----
+The following MIT text applies to the respective upstream materials
+according to their original licenses, without the lcw-specific condition.
 
-This project is a derivative work that incorporates code and methodology from
-the following MIT-licensed open source projects. Their authors and copyright
-notices are retained below. Credit for the underlying ideas belongs to them.
+MIT License
 
-1. ai-check  --  https://github.com/HoneyMeta/ai-check-skills
-   Author: @HoneyMeta
-   The detection engine (scripts/aigc_detox_lcw_scan.py), the rewrite guard
-   (scripts/aigc_detox_lcw_rewrite.py), and the HTML/PDF report skeleton
-   originate from this project. Design philosophy borrowed: scripts emit
-   deterministic text signals only and never invent a detector score, and
-   numbers/citations are treated as facts that must survive a rewrite.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
 
-2. humanizer-zh-academic  --  https://github.com/redbaronyyyyy-eng/humanizer-zh-academic
-   Author: @redbaronyyyyy-eng
-   The 16 AI-writing-pattern taxonomy, before/after rewrite examples, register
-   calibration table, and noise-retention principle in references/patterns.md
-   originate from this project.
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
 
-3. AIGC-Detector-Pro  --  https://github.com/free-revalution/AIGC-Detector-Pro
-   Authors: @free-revalution, @Thundercup
-   The five-dimension semantic diagnostic vocabulary originates from this
-   project. Its numeric scoring scheme was deliberately not adopted; see
-   references/benchmark.md section 4 for the measured reason.
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
-4. chinese-thesis-workbench-skill  --  https://github.com/ZyhSechub/chinese-thesis-workbench-skill
-   Author: @ZyhSechub
-   Used as a workflow reference and for the boundary "this module must not
-   promise to bypass or defeat any detector". Its AIGC style analyzer was
-   evaluated and rejected (7/6 error on the benchmark set); no code from it is
-   included.
+3. Other research references and dependencies
 
-5. aigc-down-skill  --  https://github.com/Yezery/aigc-down-skill
-   Author: @Yezery
-   Archived as a sibling variant for reference only; no code from it is
-   included.
+Methodological references also include:
+- ZyhSechub, chinese-thesis-workbench-skill
+  https://github.com/ZyhSechub/chinese-thesis-workbench-skill
+- Yezery, aigc-down-skill
+  https://github.com/Yezery/aigc-down-skill
 
-Additions original to this project: the post-rewrite verification loop
-(scripts/aigc_detox_lcw_compare.py) and the clause-level rhythm fallback
-(clause_rhythm_features in scripts/aigc_detox_lcw_scan.py).
+See NOTICE.md for source credits, history, dependency licensing, and the
+explanation that training datasets and combined model weights are not
+distributed in this release. Mentioning a source does not imply endorsement.
+Third-party material remains governed by the rights of its respective
+owner(s).

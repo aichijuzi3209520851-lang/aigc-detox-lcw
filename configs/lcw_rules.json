@@ -1,0 +1,14 @@
+{
+  "max_chars": 900,
+  "long_paragraph": 500,
+  "window_min": 150,
+  "window_max": 400,
+  "boundary_penalty": 20,
+  "min_fragment": 24,
+  "min_zh": 300,
+  "short_zh": 800,
+  "min_en_chars": 1000,
+  "min_en_words": 200,
+  "medium": 0.3,
+  "high": 0.65
+}

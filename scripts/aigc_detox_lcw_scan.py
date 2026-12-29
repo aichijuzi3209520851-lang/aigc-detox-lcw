@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""aigc-detox-lcw deterministic DOCX scanner and report generator.
-
-This script deliberately does not call any AI model and does not calculate final
-AI-writing probabilities. It extracts DOCX text, builds chunks, scans
-explainable trace features, and renders reports from assistant-provided results.
+"""LCW Writing Check | local, read-only rule-based writing review.
+Derived scanner includes MIT-licensed code; see LICENSE and NOTICE.
+Only the explicitly selected document is opened for analysis.
 """
 
 from __future__ import annotations
 
 import argparse
 import html
+import hashlib
+import io
+import stat
 import json
 import math
 import os
 import re
 import sys
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Literal
 
+
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lcw_scoring import CONFIG, language_info, normalize_style, score_chunks
 
 SectionType = Literal[
     "abstract",
@@ -33,17 +39,21 @@ SectionType = Literal[
 ]
 Importance = Literal["high", "medium", "low"]
 Sensitivity = Literal["high", "medium", "low"]
-Verdict = Literal["ai", "human", "suspicious"]
 
 
-MAX_CHARS_PER_CHUNK = 900
-REPORT_MIN_VALUE = 0.30
-REPORT_FRAGMENT_MAX_CHARS = 360
-REPORT_FRAGMENT_MIN_CHARS = 24
-DETECTION_SCOPE = (
-    "中文学术与工程写作（本/专科毕业论文、期刊论文、研究报告、技术文档），"
-    "以及英文同等体裁。只做确定性文本特征统计，不针对任何特定模型的生成痕迹。"
-)
+MAX_CHARS_PER_CHUNK = CONFIG['max_chars']
+REPORT_FRAGMENT_MIN_CHARS = CONFIG['min_fragment']
+DETECTION_SCOPE = "本公开版仅用本地规则检查写作特征；中文学术文本为主，英文和短文本证据有限。风格分不等于 AI 生成概率。"
+USE_NOTICE = ("本工具仅在本机检查写作风格，提示可能需要复核的部分；不是作者身份鉴定，"
+              "不认定学术不端，不对检测结果、学业评价或其他结果作任何担保。"
+              "请阅读全文、核对事实，并由你自己修改；本次检测不会修改原稿；工具不会自动代写文章。另存编辑仅执行你明确批准的具体修改。")
+PRIVACY_NOTICE = ("默认检测不上传文稿、不向维护者发送数据、无遥测。"
+                  "报告含原文，请保存在本地；第三方 Agent、浏览器、系统同步及云盘行为不受本工具控制。")
+REPORT_NOTICE = ("本地风格提示，不鉴定作者、不认定学术不端，不担保检测或学业结果。"
+                 "请阅读全文、核实事实、自主判断与修改；本次检测不改原稿，不自动代写。")
+REPORT_PRIVACY = ("默认检测不上传、不向维护者发数据、无遥测。报告含原文，请妥善保存；"
+                  "第三方 Agent、浏览器、同步盘的行为不受本工具控制。")
+VERSION = "1.0.0-public-rc1"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -171,6 +181,14 @@ class TraceFeatures:
     # check never even runs on them. This field covers exactly that blind spot and is
     # reported under its own label so the user can tell which layer fired.
     uniformClauseRhythm: bool = False
+    clauseCount: int = 0
+    clauseCV: float | None = None
+    sentenceMean: float | None = None
+    sentenceStd: float | None = None
+    allRiskSignals: list[str] = field(default_factory=list)
+    allMitigatingSignals: list[str] = field(default_factory=list)
+    hitCounts: dict[str, int] = field(default_factory=dict)
+    riskHitCount: int = 0
 
 
 @dataclass
@@ -182,14 +200,16 @@ class Chunk:
     charCount: int
     importance: Importance
     traceFeatures: TraceFeatures
+    paragraphId: int = 0
+    start: int = 0
+    end: int = 0
 
 
 @dataclass
 class Result:
     chunkId: str
     sensitivity: Sensitivity
-    aigcValue: float
-    verdict: Verdict
+    styleScore: float
     reason: str
     signals: list[str]
 
@@ -290,7 +310,7 @@ def clause_rhythm_features(text: str) -> tuple[bool, float | None, int]:
 
 
 def scan_trace_features(text: str) -> TraceFeatures:
-    normalized = re.sub(r"\s+", " ", text or "").strip()
+    normalized = normalize_style(text)
     sentences = split_sentences(normalized)
     sentence_lengths = [count_chars(sentence) for sentence in sentences]
     variance: float | None = None
@@ -304,7 +324,9 @@ def scan_trace_features(text: str) -> TraceFeatures:
     uniform = len(sentences) >= 4 and cv is not None and cv < 0.3
     uniform_clause, clause_cv, clause_count = clause_rhythm_features(normalized)
 
-    template_phrases = unique_limited(label for label, pattern in TEMPLATE_PATTERNS if pattern.search(normalized))
+    template_counts = {label: n for label, pattern in TEMPLATE_PATTERNS
+                       if (n := pattern_count(normalized, pattern))}
+    template_phrases = list(template_counts)
     connector_count = sum(normalized.count(connector) for connector in CONNECTORS) + pattern_count(normalized, EN_CONNECTOR_RE)
     connector_density = round(connector_count / len(sentences), 3) if sentences else 0.0
     # Chinese "——" pairs and English em dashes used as clause glue.
@@ -354,10 +376,22 @@ def scan_trace_features(text: str) -> TraceFeatures:
         else "",
     ]
 
-    return TraceFeatures(
+    hits = {
+        "template": sum(template_counts.values()), "connector": connector_count,
+        "dash": dash_count, "generic": generic_count,
+        "uniform": int(uniform), "uniformClause": int(uniform_clause),
+        "contribution": len(re.findall(
+            r"主要研究工作如下|具体研究内容如下|本文(?:提出|构建|设计).{0,80}(?:方法|框架).{0,80}(?:实验结果|结果表明)"
+            r"|\b(?:our|the main) contributions (?:are|of this (?:paper|work))\b", normalized, re.I)),
+        "goal": len(re.findall(r"(?:旨在|力求|致力于).{0,40}(?:高效|可靠|可信|智能化|实用化)", normalized)),
+    }
+    active = sum(hits.values()) - (connector_count if not (connector_density >= 0.45 and connector_count >= 3) else 0)
+    if dash_count < 2:
+        active -= dash_count
+    features = TraceFeatures(
         riskSignals=unique_limited(risk_signals),
         mitigatingSignals=unique_limited(mitigating),
-        templatePhrases=template_phrases,
+        templatePhrases=unique_limited(template_phrases),
         connectorCount=connector_count,
         connectorDensity=connector_density,
         sentenceCount=len(sentences),
@@ -367,7 +401,16 @@ def scan_trace_features(text: str) -> TraceFeatures:
         genericClaimCount=generic_count,
         evidenceMarkers=evidence_markers,
         uniformClauseRhythm=uniform_clause,
+        clauseCount=clause_count,
+        clauseCV=clause_cv,
+        sentenceMean=avg if sentence_lengths else None,
+        sentenceStd=math.sqrt(variance) if variance is not None else None,
+        allRiskSignals=list(filter(None, risk_signals)),
+        allMitigatingSignals=list(filter(None, mitigating)),
+        hitCounts=hits,
+        riskHitCount=active,
     )
+    return features
 
 
 SENTENCE_END_RE = re.compile(r"[。！？!?；;]")
@@ -403,9 +446,12 @@ def infer_section_type(text: str) -> SectionType:
         return "keywords"
     if re.match(r"^(结论|总结|结束语|展望|Conclusion)([:：].*)?$", compact, re.I):
         return "conclusion"
-    if re.match(r"^(参考文献|References)$", compact, re.I):
+    if re.fullmatch(r"(?:(?:第[一二三四五六七八九十\d]+章|\d+(?:\.\d+)*[.、]?)?)(参考文献|References)[:：]?", compact, re.I):
         return "references"
-    if looks_like_numbered_heading(text):
+    if looks_like_numbered_heading(text) or re.fullmatch(
+        r"绪论|引言|前言|研究背景|研究方法|材料与方法|研究结果|结果与讨论|讨论|Introduction|Methods|Results|Discussion",
+        compact, re.I
+    ):
         return "chapter_title"
     return "body"
 
@@ -419,7 +465,7 @@ def is_standalone_heading(text: str, section_type: SectionType) -> bool:
     if section_type == "conclusion":
         return bool(re.fullmatch(r"结论|总结|结束语|展望|Conclusion", compact, re.I))
     if section_type == "references":
-        return bool(re.fullmatch(r"参考文献|References", compact, re.I))
+        return True
     return False
 
 
@@ -456,6 +502,10 @@ def is_cover_or_metadata(text: str) -> bool:
     compact = re.sub(r"\s+", "", text or "")
     if not compact or len(compact) <= 2:
         return True
+    if re.match(r"^(本人郑重声明|本人声明|本人承诺|本学位论文|原创性声明|学位论文使用授权)", compact):
+        return True
+    if re.search(r"[。！？!?；;]|[a-zA-Z]\.($|\s)", normalize_style(text)) and len(compact) >= 24:
+        return False
     if re.search(r"原创性声明|授权声明|使用授权|版权|学位论文|毕业论文|学校代码|分类号|密级|学号|作者签名|导师签名|指导教师|学院|专业|研究方向|答辩委员会|论文题目|英文题目", compact):
         return True
     if len(compact) <= 260 and not re.search(r"[。！？!?；;]", text or ""):
@@ -495,72 +545,72 @@ def is_non_content_text(text: str, section_type: SectionType | None = None) -> b
 
 
 def split_paragraph(paragraph: str, max_chars: int = MAX_CHARS_PER_CHUNK) -> list[str]:
-    normalized = paragraph.strip()
-    if count_chars(normalized) <= max_chars:
-        return [normalized]
-    pieces: list[str] = []
-    current = ""
-    for sentence in SENTENCE_SPLIT_RE.split(normalized):
-        sentence = sentence.strip()
-        if not sentence:
-            continue
-        if current and count_chars(current + sentence) > max_chars:
-            pieces.append(current.strip())
-            current = sentence
-        else:
-            current = join_sentences(current, sentence)
-    if current.strip():
-        pieces.append(current.strip())
-    return pieces or [normalized[:max_chars]]
+    """Prefer sentence boundaries. Keep every character, including a short final tail."""
+    if max_chars < REPORT_FRAGMENT_MIN_CHARS:
+        raise ValueError(f"max_chars 至少 {REPORT_FRAGMENT_MIN_CHARS}")
+    positions = [m.start() for m in re.finditer(r"\S", paragraph)]
+    ends = set("。？！!?；;")
+    boundaries = normalize_style(paragraph)
+    if len(boundaries) != len(paragraph):
+        boundaries = paragraph
+    start = 0
+    parts = []
+    while len(positions) - start > max_chars:
+        end = min(start + max_chars, len(positions) - REPORT_FRAGMENT_MIN_CHARS)
+        end = max(end, start + min(max_chars, REPORT_FRAGMENT_MIN_CHARS))
+        for i in range(end, start + max(max_chars // 2, REPORT_FRAGMENT_MIN_CHARS) - 1, -1):
+            if boundaries[positions[i - 1]] in ends or paragraph[positions[i - 1]:positions[i - 1]+2] == ". ":
+                end = i
+                break
+        parts.append(paragraph[positions[start]:positions[end]].strip())
+        start = end
+    if start < len(positions):
+        parts.append(paragraph[positions[start]:].strip())
+    return parts
 
 
-def compact_chunks(chunks: list[Chunk], max_chars: int = MAX_CHARS_PER_CHUNK) -> list[Chunk]:
-    compacted: list[Chunk] = []
-    pending: dict[str, Any] | None = None
-
-    def flush() -> None:
-        nonlocal pending
-        if not pending:
-            return
-        text = str(pending["text"])
-        compacted.append(
-            Chunk(
-                chunkId=f"chunk-{len(compacted) + 1:04d}",
-                sectionType=pending["sectionType"],
-                sectionTitle=pending.get("sectionTitle"),
-                text=text,
-                charCount=count_chars(text),
-                importance=pending["importance"],
-                traceFeatures=scan_trace_features(text),
-            )
-        )
-        pending = None
-
-    for chunk in chunks:
-        if not is_detectable(chunk.sectionType):
-            flush()
-            continue
-        if (
-            pending
-            and pending["sectionType"] == chunk.sectionType
-            and pending["importance"] == chunk.importance
-            and (pending.get("sectionTitle") or "") == (chunk.sectionTitle or "")
-            and count_chars(str(pending["text"])) + chunk.charCount <= max_chars
-        ):
-            pending["text"] = f"{pending['text']}\n{chunk.text}"
-            continue
-        flush()
-        pending = {
-            "sectionType": chunk.sectionType,
-            "sectionTitle": chunk.sectionTitle,
-            "text": chunk.text,
-            "importance": chunk.importance,
-        }
-    flush()
-    return compacted
+def segment_prose(text: str, max_chars: int) -> list[str]:
+    """Keep short paragraphs intact. Find coherent sentence windows for unusually long paragraphs."""
+    n = count_chars(text)
+    upper = CONFIG["window_max"]
+    if n <= CONFIG["long_paragraph"] or max_chars < upper or len(re.findall("[一-鿿]", text)) < n * .4:
+        return split_paragraph(text, max_chars)
+    # Bound work on lists full of punctuation. build_chunks already normalized whitespace.
+    ends = [0]
+    for m in SENTENCE_SPLIT_RE.finditer(normalize_style(text)):
+        if m.end()-ends[-1] >= 24 and m.end() < len(text):
+            ends.append(m.end())
+    ends.append(len(text))
+    # Dynamic programming: each reachable boundary keeps the best complete prefix.
+    # Sum confidence symmetrically for both classes; charge a fixed cost per extra cut.
+    best = {0: (0.0, None)}
+    for i in range(1, len(ends)):
+        end = ends[i]
+        for j in range(i-1, -1, -1):
+            start = ends[j]
+            piece = text[start:end].strip()
+            size = count_chars(piece)
+            if size > upper:
+                break
+            if size < CONFIG["window_min"] or start not in best:
+                continue
+            item = {"text":piece, "chunkId":"candidate", "traceFeatures":vars(scan_trace_features(piece))}
+            value = score_chunks([item])[0]["styleScore"]
+            objective = best[start][0] + size*abs(value-.5) - CONFIG["boundary_penalty"]
+            if end not in best or objective > best[end][0]:
+                best[end] = (objective,start)
+    end = len(text)
+    if end not in best:
+        return split_paragraph(text, upper)
+    result = []
+    while end:
+        start = best[end][1]
+        result.append(text[start:end].strip())
+        end = start
+    return result[::-1]
 
 
-def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK) -> list[Chunk]:
+def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK, *, adaptive: bool = True) -> list[Chunk]:
     paragraphs = normalize_paragraphs(text)
     chunks: list[Chunk] = []
     current_title = ""
@@ -569,7 +619,9 @@ def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK) -> list[Chunk]
     before_main = True
     in_toc = False
 
-    for paragraph in paragraphs:
+    for paragraph_id, paragraph in enumerate(paragraphs, 1):
+        if current_type == "references":
+            break
         inferred = infer_section_type(paragraph)
         compact = re.sub(r"\s+", "", paragraph)
 
@@ -603,7 +655,13 @@ def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK) -> list[Chunk]
         if inferred != "keywords" or not standalone:
             expect_keyword_payload = False
 
-        if in_toc and (is_toc_entry(paragraph) or count_chars(paragraph) < 80):
+        if in_toc:
+            if is_toc_entry(paragraph) or not SENTENCE_END_RE.search(normalize_style(paragraph)):
+                continue
+            in_toc = False
+            current_type = section_type = "body"
+        if inferred == "keywords":
+            current_type, current_title = "body", ""
             continue
         if not is_detectable(section_type):
             continue
@@ -615,10 +673,12 @@ def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK) -> list[Chunk]
             continue
         before_main = False
 
-        for piece in split_paragraph(stripped, max_chars=max_chars):
+        if count_chars(stripped) < REPORT_FRAGMENT_MIN_CHARS:
+            continue
+        offset = count_chars(paragraph) - count_chars(stripped)
+        split = segment_prose if adaptive else split_paragraph
+        for piece in split(stripped, max_chars=max_chars):
             char_count = count_chars(piece)
-            if char_count < REPORT_FRAGMENT_MIN_CHARS:
-                continue
             chunks.append(
                 Chunk(
                     chunkId=f"chunk-{len(chunks) + 1:04d}",
@@ -628,10 +688,12 @@ def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK) -> list[Chunk]
                     charCount=char_count,
                     importance=importance_for(section_type),
                     traceFeatures=scan_trace_features(piece),
+                    paragraphId=paragraph_id, start=offset, end=offset + char_count,
                 )
             )
 
-    return compact_chunks(chunks, max_chars=max_chars)
+            offset += char_count
+    return chunks
 
 
 W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -692,17 +754,17 @@ def iter_body_paragraph_elements(document: Any, include_tables: bool = True) -> 
             yield paragraph_element
 
 
-def read_docx_text(path: Path, include_tables: bool = False) -> tuple[str, dict[str, str]]:
+def read_docx_text(data: bytes, include_tables: bool = False) -> tuple[str, dict[str, str]]:
     try:
         from docx import Document  # type: ignore
     except Exception as exc:  # pragma: no cover - depends on optional package
         raise RuntimeError("python-docx is required for reading DOCX files: python -m pip install python-docx") from exc
 
-    document = Document(str(path))
+    document = Document(io.BytesIO(data))
     # Keep document order. Tables are structured data rather than prose, so they are skipped
     # by default instead of being appended after the references as before.
     lines = [
-        text.strip()
+        text.strip().replace("\n", " ")
         for text in (paragraph_element_text(p) for p in iter_body_paragraph_elements(document, include_tables=include_tables))
         if text.strip()
     ]
@@ -756,139 +818,45 @@ def scan_docx(
     max_chars: int = MAX_CHARS_PER_CHUNK,
     include_tables: bool = False,
 ) -> dict[str, Any]:
-    text, metadata = read_docx_text(path, include_tables=include_tables)
+    path=ensure_local_path(path)
+    # Read the selected file once. Both analysis and hash describe the same bytes.
+    raw = path.read_bytes()
+    if path.suffix.lower() in (".txt", ".md"):
+        text, metadata = raw.decode("utf-8-sig"), {}
+    elif path.suffix.lower() == ".docx":
+        text, metadata = read_docx_text(raw, include_tables=include_tables)
+    else:
+        raise ValueError("仅支持 DOCX、UTF-8 TXT 或 Markdown 文件")
     chunks = build_chunks(text, max_chars=max_chars)
     return {
         "schemaVersion": 1,
-        "tool": "aigc-detox-lcw",
-        "sourcePath": str(path.resolve()),
+        "tool": "lcw-writing-check",
         "documentTitle": summarize_title(path, text, explicit_title=title, metadata_title=metadata.get("title")),
         "author": author or metadata.get("author") or "unknown",
         "createdAt": datetime.now().astimezone().isoformat(timespec="seconds"),
         "totalChars": sum(chunk.charCount for chunk in chunks),
-        "chunking": {"maxCharsPerChunk": max_chars, "minReportChars": REPORT_FRAGMENT_MIN_CHARS},
+        "sourceSha256": hashlib.sha256(raw).hexdigest(),
+        "includeTables": include_tables,
+        "languageInfo": language_info("\n".join(c.text for c in chunks)),
+        "chunking": {"maxCharsPerChunk": max_chars, "minReportChars": REPORT_FRAGMENT_MIN_CHARS,
+                     "longParagraph": CONFIG["long_paragraph"], "windowMax": CONFIG["window_max"]},
         "chunks": [chunk_to_dict(chunk) for chunk in chunks],
     }
 
 
 def chunk_to_dict(chunk: Chunk) -> dict[str, Any]:
-    data = asdict(chunk)
-    data["traceFeatures"] = asdict(chunk.traceFeatures)
-    return data
-
-
-def load_json(path: Path) -> Any:
-    with path.open("r", encoding="utf-8") as handle:
-        return json.load(handle)
+    return asdict(chunk)
 
 
 def write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", encoding="utf-8", newline="\n") as handle:
-        json.dump(data, handle, ensure_ascii=False, indent=2)
+    with path.open("x", encoding="utf-8", newline="\n") as handle:
+        json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
         handle.write("\n")
 
 
-def normalize_results(payload: Any) -> list[Result]:
-    raw_results = payload.get("results", payload) if isinstance(payload, dict) else payload
-    if not isinstance(raw_results, list):
-        raise ValueError("results JSON must be a list or an object with a results list")
-
-    results: list[Result] = []
-    for item in raw_results:
-        if not isinstance(item, dict):
-            raise ValueError("each result must be an object")
-        try:
-            value = float(item.get("aigcValue"))
-        except (TypeError, ValueError):
-            raise ValueError(f"aigcValue missing or not a number for {item.get('chunkId')}") from None
-        if 1 < value <= 100:
-            value = value / 100  # assistants sometimes answer 0-100 instead of 0-1
-        if not math.isfinite(value) or value < 0 or value > 1:
-            raise ValueError(f"aigcValue must be 0..1 for {item.get('chunkId')}")
-        sensitivity = str(item.get("sensitivity") or "medium").strip().lower()
-        verdict = str(item.get("verdict") or "suspicious").strip().lower()
-        if sensitivity not in ("low", "medium", "high"):
-            raise ValueError(f"invalid sensitivity for {item.get('chunkId')}")
-        if verdict not in ("human", "suspicious", "ai"):
-            raise ValueError(f"invalid verdict for {item.get('chunkId')}")
-        signals = item.get("signals") or []
-        if isinstance(signals, str):
-            signals = [part.strip() for part in re.split(r"[,，、\n]+", signals) if part.strip()]
-        results.append(
-            Result(
-                chunkId=str(item.get("chunkId") or "").strip(),
-                sensitivity=sensitivity,  # type: ignore[arg-type]
-                aigcValue=round(value, 3),
-                verdict=verdict,  # type: ignore[arg-type]
-                reason=str(item.get("reason") or "").strip(),
-                signals=[str(signal).strip() for signal in signals if str(signal).strip()],
-            )
-        )
-    return results
-
-
-def comparable_text(value: str) -> str:
-    return re.sub(r"(?:\s|\u00a0|\u200b|\u200c|\u200d|\u2060|\u2063)+", "", value or "").strip()
-
-
-def build_report_fragments(text: str) -> list[str]:
-    paragraphs = normalize_paragraphs(text)
-    fragments: list[str] = []
-    for paragraph in paragraphs:
-        if is_non_content_text(paragraph):
-            continue
-        current = ""
-        for sentence in SENTENCE_SPLIT_RE.split(paragraph):
-            normalized = sentence.strip()
-            if not normalized:
-                continue
-            next_text = join_sentences(current, normalized)
-            if current and count_chars(next_text) > REPORT_FRAGMENT_MAX_CHARS:
-                fragments.append(current)
-                current = normalized
-            else:
-                current = next_text
-        if current:
-            fragments.append(current)
-
-    fallback = [paragraph for paragraph in paragraphs if not is_non_content_text(paragraph)]
-    candidates = fragments or fallback
-    out: list[str] = []
-    for fragment in candidates:
-        out.extend(split_long_fragment(fragment))
-    return [fragment for fragment in out if count_chars(fragment) >= REPORT_FRAGMENT_MIN_CHARS]
-
-
-def split_long_fragment(fragment: str) -> list[str]:
-    normalized = re.sub(r"\s+", " ", fragment or "").strip()
-    if not normalized:
-        return []
-    if count_chars(normalized) <= REPORT_FRAGMENT_MAX_CHARS:
-        return [normalized]
-
-    pieces: list[str] = []
-    rest = normalized
-    while count_chars(rest) > REPORT_FRAGMENT_MAX_CHARS:
-        hard_limit = min(len(rest), REPORT_FRAGMENT_MAX_CHARS)
-        window = rest[:hard_limit]
-        min_boundary = max(48, hard_limit // 2)
-        split_at = -1
-        for token in ("。", "！", "？", "；", ";", "，", ",", "、", " "):
-            index = window.rfind(token)
-            if index >= min_boundary:
-                split_at = max(split_at, index + len(token))
-        if split_at <= 0:
-            split_at = hard_limit
-        piece = rest[:split_at].strip()
-        if piece:
-            pieces.append(piece)
-        rest = rest[split_at:].strip()
-        if not rest:
-            break
-    if rest:
-        pieces.append(rest)
-    return pieces
+def section_name(c: dict) -> str:
+    return c.get("sectionTitle") or {"abstract":"摘要", "conclusion":"结论"}.get(c["sectionType"], "正文")
 
 
 def report_reason(result: Result) -> str:
@@ -903,135 +871,8 @@ def percent(value: float) -> str:
     return f"{round(max(0.0, min(1.0, value)) * 1000) / 10:.1f}%"
 
 
-def get_report_rows(scan: dict[str, Any], results: list[Result]) -> list[dict[str, Any]]:
-    result_by_chunk = {result.chunkId: result for result in results}
-    known = {str(chunk.get("chunkId") or "") for chunk in scan.get("chunks", [])}
-    unknown = sorted(set(result_by_chunk) - known)
-    if unknown:
-        print(f"aigc-detox-lcw warning: results reference unknown chunkIds (ignored): {', '.join(unknown[:10])}", file=sys.stderr)
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for chunk in scan.get("chunks", []):
-        result = result_by_chunk.get(str(chunk.get("chunkId") or ""))
-        if not result or result.aigcValue < REPORT_MIN_VALUE:
-            continue
-        if chunk.get("sectionType") not in ("abstract", "body", "conclusion"):
-            continue
-        for text in build_report_fragments(str(chunk.get("text") or "")):
-            normalized = comparable_text(text)
-            if not normalized or normalized in seen:
-                continue
-            seen.add(normalized)
-            rows.append({"chunk": chunk, "result": result, "text": text})
-    return rows
-
-
-def calculate_summary(scan: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
-    total_chars = int(scan.get("totalChars") or 0)
-    if total_chars <= 0:
-        total_chars = sum(int(chunk.get("charCount") or count_chars(str(chunk.get("text") or ""))) for chunk in scan.get("chunks", []))
-    total_chars = max(1, total_chars)
-    suspicious_chars = sum(count_chars(row["text"]) for row in rows)
-    weighted_score = sum(count_chars(row["text"]) * row["result"].aigcValue for row in rows)
-    # These are assistant-annotation aggregates over char count. They are NOT a detector score.
-    marked_ratio = weighted_score / total_chars
-    flagged_ratio = suspicious_chars / total_chars
-    return {
-        "assistantMarkedRatio": round(max(0.0, min(1.0, marked_ratio)), 4),
-        "flaggedRatio": round(max(0.0, min(1.0, flagged_ratio)), 4),
-        "remainingRatio": round(max(0.0, min(1.0, 1 - marked_ratio)), 4),
-        "suspiciousChars": suspicious_chars,
-        "totalChars": total_chars,
-        "fragmentCount": len(rows),
-    }
-
-
-def render_html(scan: dict[str, Any], rows: list[dict[str, Any]], summary: dict[str, Any]) -> str:
-    detection_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    title = str(scan.get("documentTitle") or "untitled")
-    author = str(scan.get("author") or "unknown")
-    distribution = "\n".join(
-        f'<span class="dist {"high" if row["result"].aigcValue >= 0.75 else "medium" if row["result"].aigcValue >= 0.45 else "low"}" style="height:{max(8, round(12 + row["result"].aigcValue * 42))}px"></span>'
-        for row in rows
-    )
-    table_rows = "\n".join(
-        f"""<tr>
-  <td class="original">
-    <div class="original-text">{html.escape(row["text"])}</div>
-    <div class="reason">判定依据：{html.escape(report_reason(row["result"]))}</div>
-  </td>
-  <td class="score">助手标注值：{row["result"].aigcValue:.3f}</td>
-</tr>"""
-        for row in rows
-    )
-    return f"""<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8" />
-  <title>aigc-detox-lcw 文本特征诊断报告</title>
-  <style>
-    @page {{ size: A4; margin: 18mm; }}
-    * {{ box-sizing: border-box; }}
-    body {{ margin: 0; color: #202124; font-family: "Microsoft YaHei", "SimSun", "Noto Sans CJK SC", Arial, sans-serif; font-size: 12px; line-height: 1.65; }}
-    .page-title {{ text-align: center; font-size: 22px; font-weight: 700; margin: 2mm 0 8mm; }}
-    .meta {{ display: grid; grid-template-columns: 1fr 1fr; gap: 2mm 8mm; border: 1px solid #d9d9d9; padding: 4mm 5mm; margin-bottom: 6mm; }}
-    .section-title {{ background: #f2f4f7; border-left: 4px solid #4b89dc; font-size: 15px; font-weight: 700; padding: 2mm 3mm; margin: 5mm 0 3mm; }}
-    .metrics {{ display: grid; grid-template-columns: repeat(5, 1fr); gap: 3mm; margin-bottom: 5mm; }}
-    .metric {{ border: 1px solid #dadce0; min-height: 20mm; padding: 3mm; text-align: center; }}
-    .metric strong {{ display: block; color: #d93025; font-size: 20px; line-height: 1.2; }}
-    .metric span {{ color: #5f6368; }}
-    .distribution {{ height: 22mm; border: 1px solid #dadce0; display: flex; align-items: flex-end; gap: 1px; padding: 2mm; margin-bottom: 5mm; }}
-    .dist {{ display: inline-block; width: 5px; min-width: 3px; background: #34a853; }}
-    .dist.medium {{ background: #fbbc04; }}
-    .dist.high {{ background: #ea4335; }}
-    table {{ width: 100%; border-collapse: collapse; table-layout: fixed; }}
-    tr {{ break-inside: avoid; page-break-inside: avoid; }}
-    th {{ background: #f7f7f7; font-weight: 700; }}
-    th, td {{ border: 1px solid #d9d9d9; vertical-align: top; padding: 2.2mm 2.4mm; }}
-    td.original {{ width: 76%; word-break: break-all; }}
-    .reason {{ margin-top: 1.6mm; color: #6b7280; font-size: 10.5px; line-height: 1.45; }}
-    td.score {{ width: 24%; color: #d93025; white-space: nowrap; font-weight: 700; }}
-    .notes {{ margin-top: 7mm; color: #4b5563; }}
-    .site-link {{ color: #1a73e8; text-decoration: underline; }}
-  </style>
-</head>
-<body>
-  <h1 class="page-title">aigc-detox-lcw 文本特征诊断报告</h1>
-  <section class="meta">
-    <div>生成时间：{html.escape(detection_time)}</div>
-    <div>来源文档：{html.escape(title)}</div>
-    <div>作者：{html.escape(author)}</div>
-    <div>诊断类型：确定性文本特征诊断</div>
-    <div style="grid-column:1 / -1">语言范围：{html.escape(DETECTION_SCOPE)}</div>
-  </section>
-  <div class="section-title">逐段诊断</div>
-  <section class="metrics">
-    <div class="metric"><strong>{percent(summary["assistantMarkedRatio"])}</strong><span>助手标注加权占比</span></div>
-    <div class="metric"><strong>{percent(summary["flaggedRatio"])}</strong><span>疑似段落占比</span></div>
-    <div class="metric"><strong>{percent(summary["remainingRatio"])}</strong><span>非疑似占比</span></div>
-    <div class="metric"><strong>[{summary["suspiciousChars"]}]</strong><span>疑似段落字数</span></div>
-    <div class="metric"><strong>[{summary["totalChars"]}]</strong><span>总字数</span></div>
-  </section>
-  <div class="section-title">疑似片段分布图</div>
-  <section class="distribution">{distribution}</section>
-  <table>
-    <thead><tr><th style="width:76%">原文内容</th><th style="width:24%">助手标注占比</th></tr></thead>
-    <tbody>{table_rows}</tbody>
-  </table>
-  <section class="notes">
-    <p>说明：</p>
-    <p>本报告给出的是文本特征与改写建议，不是任何平台 AIGC 检测的预测值。数值为助手对文本特征的标注，不是模型概率。</p>
-    <p>本报告与知网、维普、Turnitin 或其他闭源平台的检测结果没有对应关系，不得据此推断通过率。</p>
-    <p>报告中的“片段”为脚本自动划分，与原文自然段可能不同。</p>
-  </section>
-</body>
-</html>
-"""
-
-
 def cjk_font_candidates() -> list[str]:
     candidates = [
-        os.environ.get("AI_CHECK_PDF_FONT"),
         r"C:\Windows\Fonts\msyh.ttc",
         r"C:\Windows\Fonts\simsun.ttc",
         r"C:\Windows\Fonts\simhei.ttf",
@@ -1046,476 +887,63 @@ def cjk_font_candidates() -> list[str]:
     return [candidate for candidate in candidates if candidate and Path(candidate).exists()]
 
 
-def render_pdf(path: Path, scan: dict[str, Any], rows: list[dict[str, Any]], summary: dict[str, Any]) -> None:
-    try:
-        from reportlab.lib import colors  # type: ignore
-        from reportlab.lib.enums import TA_CENTER, TA_LEFT  # type: ignore
-        from reportlab.lib.pagesizes import A4  # type: ignore
-        from reportlab.lib.styles import ParagraphStyle  # type: ignore
-        from reportlab.lib.units import mm  # type: ignore
-        from reportlab.pdfbase.cidfonts import UnicodeCIDFont  # type: ignore
-        from reportlab.pdfbase import pdfmetrics  # type: ignore
-        from reportlab.pdfbase.ttfonts import TTFont  # type: ignore
-        from reportlab.platypus import Flowable, LongTable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle  # type: ignore
-    except Exception as exc:  # pragma: no cover - depends on optional package
-        raise RuntimeError("reportlab is required for PDF output: python -m pip install reportlab") from exc
-
-    def register_pdf_font() -> str:
-        # reportlab cannot load CFF-outline fonts (e.g. Noto Sans CJK .otf/.ttc, PingFang), so keep
-        # trying candidates and fall back to the built-in STSong-Light CID font.
-        for cjk_font in cjk_font_candidates():
-            try:
-                font_name = "AI_CHECK_CJK"
-                pdfmetrics.registerFont(TTFont(font_name, cjk_font))
-                pdfmetrics.registerFontFamily(font_name, normal=font_name, bold=font_name, italic=font_name, boldItalic=font_name)
-                return font_name
-            except Exception:
-                continue
-        fallback = "STSong-Light"
-        pdfmetrics.registerFont(UnicodeCIDFont(fallback))
-        return fallback
-
-    def risk_palette(value: float) -> tuple[str, Any, Any]:
-        if value >= 0.75:
-            return "高风险", colors.HexColor("#D93025"), colors.HexColor("#FDECEC")
-        if value >= 0.45:
-            return "中风险", colors.HexColor("#B06000"), colors.HexColor("#FFF4D8")
-        return "低风险", colors.HexColor("#188038"), colors.HexColor("#E6F4EA")
-
-    class DistributionBars(Flowable):
-        def __init__(self, values: list[float], height: float = 22 * mm) -> None:
-            super().__init__()
-            self.values = [max(0.0, min(1.0, float(value))) for value in values]
-            self.height = height
-            self.width = 0
-
-        def wrap(self, avail_width: float, avail_height: float) -> tuple[float, float]:
-            self.width = avail_width
-            return avail_width, self.height
-
-        def draw(self) -> None:
-            pad = 6
-            base_y = pad + 1
-            chart_h = self.height - pad * 2 - 1
-            self.canv.setFillColor(softer)
-            self.canv.setStrokeColor(border)
-            self.canv.roundRect(0, 0, self.width, self.height, 6, stroke=1, fill=1)
-            self.canv.setStrokeColor(colors.HexColor("#E5EAF1"))
-            self.canv.setLineWidth(0.5)
-            self.canv.line(pad, base_y, self.width - pad, base_y)
-            if not self.values:
-                return
-            gap = 1.2
-            max_bars = max(1, int((self.width - pad * 2) / 2.6))
-            values = self.values[:max_bars]
-            available = self.width - pad * 2 - gap * max(0, len(values) - 1)
-            bar_w = max(1.4, min(5.0, available / max(1, len(values))))
-            x = pad
-            for value in values:
-                _, accent, _tint = risk_palette(value)
-                height = max(5, value * chart_h)
-                self.canv.setFillColor(accent)
-                self.canv.roundRect(x, base_y, bar_w, height, 1.2, stroke=0, fill=1)
-                x += bar_w + gap
-
-    font_name = register_pdf_font()
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-    page_w, page_h = A4
-    doc = SimpleDocTemplate(
-        str(path),
-        pagesize=A4,
-        rightMargin=16 * mm,
-        leftMargin=16 * mm,
-        topMargin=18 * mm,
-        bottomMargin=16 * mm,
-        title="aigc-detox-lcw 文本特征诊断报告",
-        author="aigc-detox-lcw",
-    )
-
-    blue = colors.HexColor("#2563EB")
-    blue_dark = colors.HexColor("#1D4ED8")
-    ink = colors.HexColor("#202124")
-    muted = colors.HexColor("#5F6368")
-    border = colors.HexColor("#D7DEE8")
-    soft = colors.HexColor("#F6F8FB")
-    softer = colors.HexColor("#FBFCFE")
-    red = colors.HexColor("#D93025")
-    green = colors.HexColor("#188038")
-    amber = colors.HexColor("#B06000")
-    soft_red = colors.HexColor("#FDECEC")
-    soft_amber = colors.HexColor("#FFF4D8")
-    soft_green = colors.HexColor("#E6F4EA")
-    soft_blue = colors.HexColor("#E8F0FE")
-    soft_slate = colors.HexColor("#F8FAFC")
-
-    base = ParagraphStyle("AICheckBase", fontName=font_name, fontSize=9.1, leading=13.0, textColor=ink, alignment=TA_LEFT, wordWrap="CJK")
-    title_style = ParagraphStyle("AICheckTitle", parent=base, fontSize=19.2, leading=24, alignment=TA_LEFT, textColor=colors.HexColor("#0F172A"), spaceAfter=1.3 * mm)
-    subtitle_style = ParagraphStyle("AICheckSubtitle", parent=base, fontSize=8.7, leading=11.8, alignment=TA_LEFT, textColor=muted)
-    meta_style = ParagraphStyle("AICheckMeta", parent=base, fontSize=8.2, leading=11.4, textColor=ink)
-    section_style = ParagraphStyle("AICheckSection", parent=base, fontSize=11.3, leading=14.8, textColor=colors.HexColor("#0F172A"))
-    metric_value_style = ParagraphStyle("AICheckMetricValue", parent=base, fontSize=16, leading=18.5, alignment=TA_CENTER, textColor=red)
-    metric_label_style = ParagraphStyle("AICheckMetricLabel", parent=base, fontSize=7.5, leading=9.8, alignment=TA_CENTER, textColor=muted)
-    table_header_style = ParagraphStyle("AICheckTableHeader", parent=base, fontSize=8.5, leading=10.8, alignment=TA_CENTER, textColor=colors.HexColor("#0F172A"))
-    body_style = ParagraphStyle("AICheckBody", parent=base, fontSize=8.55, leading=12.4)
-    reason_style = ParagraphStyle("AICheckReason", parent=base, fontSize=7.15, leading=9.8, textColor=colors.HexColor("#6B7280"))
-    score_style = ParagraphStyle("AICheckScore", parent=base, fontSize=8.25, leading=10.8, alignment=TA_CENTER)
-    note_style = ParagraphStyle("AICheckNote", parent=base, fontSize=7.9, leading=11.0, textColor=muted)
-
-    def safe(value: Any) -> str:
-        return html.escape(str(value or "")).replace("\n", "<br/>")
-
-    def paragraph(value: Any, style: ParagraphStyle = base) -> Paragraph:
-        return Paragraph(safe(value), style)
-
-    def pill(text: str, bg: Any, fg: Any) -> Table:
-        pill_style = ParagraphStyle(
-            "AICheckPill",
-            parent=base,
-            fontSize=7.2,
-            leading=9.2,
-            alignment=TA_CENTER,
-            textColor=fg,
-        )
-        table = Table([[Paragraph(safe(text), pill_style)]], hAlign="LEFT")
-        table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, -1), bg),
-                    ("BOX", (0, 0), (-1, -1), 0.45, fg),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 5),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-                    ("TOPPADDING", (0, 0), (-1, -1), 1.8),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 1.8),
-                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ]
-            )
-        )
-        return table
-
-    def header_card() -> Table:
-        meta_data = [
-            [paragraph(f"生成时间：{detection_time}", meta_style), paragraph(f"来源文档：{title}", meta_style)],
-            [paragraph(f"作者：{author}", meta_style), paragraph("诊断类型：确定性文本特征诊断", meta_style)],
-            [paragraph("引擎：aigc-detox-lcw", meta_style), paragraph(f"语言范围：{scope}", meta_style)],
-        ]
-        meta_table = Table(meta_data, colWidths=[doc.width * 0.38, doc.width * 0.62], hAlign="LEFT")
-        meta_table.setStyle(
-            TableStyle(
-                [
-                    ("SPAN", (0, 2), (1, 2)),
-                    ("BACKGROUND", (0, 0), (-1, -1), colors.white),
-                    ("BOX", (0, 0), (-1, -1), 0.45, border),
-                    ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E7EDF5")),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 7),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-                    ("TOPPADDING", (0, 0), (-1, -1), 4.5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
-                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ]
-            )
-        )
-        content = [
-            pill("文本特征诊断", blue_dark, colors.white),
-            Spacer(1, 2.5 * mm),
-            Paragraph("aigc-detox-lcw 文本特征诊断报告", title_style),
-            Paragraph("独立 DOCX 解析生成 · 可选文本 PDF · 结果为确定性信号", subtitle_style),
-            Spacer(1, 3 * mm),
-            meta_table,
-        ]
-        table = Table([["", content]], colWidths=[4 * mm, doc.width - 4 * mm], hAlign="LEFT")
-        table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (0, 0), blue_dark),
-                    ("BACKGROUND", (1, 0), (1, 0), soft_slate),
-                    ("BOX", (0, 0), (-1, -1), 0.55, border),
-                    ("LEFTPADDING", (0, 0), (0, 0), 0),
-                    ("RIGHTPADDING", (0, 0), (0, 0), 0),
-                    ("LEFTPADDING", (1, 0), (1, 0), 8),
-                    ("RIGHTPADDING", (1, 0), (1, 0), 8),
-                    ("TOPPADDING", (0, 0), (-1, -1), 0),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-                    ("TOPPADDING", (1, 0), (1, 0), 7),
-                    ("BOTTOMPADDING", (1, 0), (1, 0), 7),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                ]
-            )
-        )
-        return table
-
-    def section_title(text: str) -> Table:
-        table = Table([["", paragraph(text, section_style)]], colWidths=[4 * mm, doc.width - 4 * mm], hAlign="LEFT")
-        table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (0, 0), blue),
-                    ("BACKGROUND", (1, 0), (1, 0), soft),
-                    ("BOX", (0, 0), (-1, -1), 0.5, border),
-                    ("LEFTPADDING", (0, 0), (0, 0), 0),
-                    ("RIGHTPADDING", (0, 0), (0, 0), 0),
-                    ("LEFTPADDING", (1, 0), (1, 0), 8),
-                    ("RIGHTPADDING", (1, 0), (1, 0), 8),
-                    ("TOPPADDING", (0, 0), (-1, -1), 5),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                    ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ]
-            )
-        )
-        return table
-
-    def metric_table() -> Table:
-        values = [
-            (percent(summary["assistantMarkedRatio"]), "助手标注加权占比", red, soft_red),
-            (percent(summary["flaggedRatio"]), "疑似段落占比", amber, soft_amber),
-            (percent(summary["remainingRatio"]), "非疑似占比", green, soft_green),
-            (str(summary["suspiciousChars"]), "疑似段落字数", red, soft_red),
-            (str(summary["totalChars"]), "总字数", blue_dark, soft_blue),
-        ]
-        value_cells = []
-        label_cells = []
-        for value, label, color, tint in values:
-            value_style = ParagraphStyle(f"AICheckMetricValue{label}", parent=metric_value_style, textColor=color)
-            value_cells.append(Paragraph(safe(value), value_style))
-            label_cells.append(Paragraph(safe(label), metric_label_style))
-        table = Table([value_cells, label_cells], colWidths=[doc.width / 5] * 5, hAlign="LEFT")
-        table_style_commands: list[tuple[Any, ...]] = [
-            ("BOX", (0, 0), (-1, -1), 0.55, border),
-            ("INNERGRID", (0, 0), (-1, -1), 0.35, colors.HexColor("#E6ECF4")),
-            ("TOPPADDING", (0, 0), (-1, 0), 8),
-            ("BOTTOMPADDING", (0, 0), (-1, 0), 2),
-            ("TOPPADDING", (0, 1), (-1, 1), 0),
-            ("BOTTOMPADDING", (0, 1), (-1, 1), 8),
-            ("LEFTPADDING", (0, 0), (-1, -1), 4),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ]
-        for index, (_, _, color, tint) in enumerate(values):
-            table_style_commands.extend(
-                [
-                    ("BACKGROUND", (index, 0), (index, 1), tint),
-                    ("LINEABOVE", (index, 0), (index, 0), 1.25, color),
-                ]
-            )
-        table.setStyle(
-            TableStyle(table_style_commands)
-        )
-        return table
-
-    detection_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    title = str(scan.get("documentTitle") or "untitled")
-    author = str(scan.get("author") or "unknown")
-    scope = DETECTION_SCOPE
-
-    story: list[Any] = [
-        header_card(),
-        Spacer(1, 6 * mm),
-        section_title("逐段诊断"),
-        Spacer(1, 3 * mm),
-        metric_table(),
-        Spacer(1, 6 * mm),
-        section_title(f"疑似片段分布图（{summary['fragmentCount']} 段）"),
-        Spacer(1, 3 * mm),
-        DistributionBars([row["result"].aigcValue for row in rows]),
-        Spacer(1, 2 * mm),
-        Table(
-            [[pill("低风险", soft_green, green), pill("中风险", soft_amber, amber), pill("高风险", soft_red, red)]],
-            colWidths=[doc.width / 3] * 3,
-            hAlign="LEFT",
-        ),
-        Spacer(1, 2 * mm),
-        paragraph("柱形越高表示助手标注值越高，颜色由绿到红代表风险升高。", note_style),
-        Spacer(1, 6 * mm),
-        section_title(f"原文内容 / 助手标注占比（{summary['fragmentCount']} 段）"),
-        Spacer(1, 3 * mm),
-    ]
-
-    table_data: list[list[Any]] = [[paragraph("原文内容", table_header_style), paragraph("助手标注占比", table_header_style)]]
+def local_html(scan: dict, rows: list[dict], summary: dict) -> str:
+    esc = html.escape
+    title = esc(scan["documentTitle"])
+    info = summary["languageInfo"]
+    labels = {"low": "低", "medium": "中", "high": "高"}
+    bars, cards = [], []
     for row in rows:
-        result: Result = row["result"]
-        reason = report_reason(result)
-        value = max(0.0, min(1.0, result.aigcValue))
-        label, accent, tint = risk_palette(value)
-        original_cell: list[Any] = [paragraph(row["text"], body_style)]
-        if reason:
-            original_cell.extend([Spacer(1, 2), paragraph(f"判定依据：{reason}", reason_style)])
-        score = Paragraph(
-            f'<b>{label}</b><br/><font color="{accent.hexval()}">助手标注值：{value:.3f}</font>',
-            score_style,
-        )
-        table_data.append([original_cell, score])
-
-    report_table = LongTable(table_data, colWidths=[doc.width * 0.74, doc.width * 0.26], repeatRows=1, hAlign="LEFT", splitByRow=1)
-    table_style_commands: list[tuple[Any, ...]] = [
-        ("BACKGROUND", (0, 0), (-1, 0), soft_blue),
-        ("BOX", (0, 0), (-1, -1), 0.45, border),
-        ("INNERGRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#E5EAF1")),
-        ("LEFTPADDING", (0, 0), (-1, -1), 7),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-        ("TOPPADDING", (0, 0), (-1, -1), 6),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-    ]
-    for row_index in range(1, len(table_data)):
-        result = rows[row_index - 1]["result"]
-        value = max(0.0, min(1.0, result.aigcValue))
-        _, accent, tint = risk_palette(value)
-        table_style_commands.extend(
-            [
-                ("BACKGROUND", (0, row_index), (-1, row_index), tint),
-                ("LINEBEFORE", (1, row_index), (1, row_index), 1.0, accent),
-            ]
-        )
-    report_table.setStyle(TableStyle(table_style_commands))
-    story.append(report_table)
-    story.extend(
-        [
-            Spacer(1, 7 * mm),
-            section_title("说明"),
-            Spacer(1, 2.5 * mm),
-            paragraph("本报告给出的是文本特征与改写建议，不是任何平台 AIGC 检测的预测值。数值为助手对文本特征的标注，不是模型概率。", note_style),
-            paragraph("本报告与知网、维普、Turnitin 或其他闭源平台的检测结果没有对应关系。", note_style),
-            paragraph("报告中的“片段”为脚本自动划分，与原文自然段可能不同。", note_style),
-        ]
-    )
-
-    def draw_page(canvas_obj: Any, doc_obj: Any) -> None:
-        canvas_obj.saveState()
-        header_h = 8.5 * mm
-        canvas_obj.setFillColor(soft_slate)
-        canvas_obj.rect(0, page_h - header_h, page_w, header_h, stroke=0, fill=1)
-        canvas_obj.setStrokeColor(blue_dark)
-        canvas_obj.setLineWidth(0.7)
-        canvas_obj.line(0, page_h - header_h, page_w, page_h - header_h)
-        canvas_obj.setFont(font_name, 7.6)
-        canvas_obj.setFillColor(blue_dark)
-        canvas_obj.drawString(doc_obj.leftMargin, page_h - 5.6 * mm, "aigc-detox-lcw")
-        canvas_obj.setFillColor(muted)
-        canvas_obj.drawRightString(page_w - doc_obj.rightMargin, page_h - 5.6 * mm, f"第 {doc_obj.page} 页")
-        footer_y = 10 * mm
-        canvas_obj.setStrokeColor(colors.HexColor("#E5E7EB"))
-        canvas_obj.setLineWidth(0.5)
-        canvas_obj.line(doc_obj.leftMargin, footer_y + 4, page_w - doc_obj.rightMargin, footer_y + 4)
-        canvas_obj.setFont(font_name, 7.5)
-        canvas_obj.setFillColor(muted)
-        canvas_obj.drawString(doc_obj.leftMargin, footer_y - 1, "aigc-detox-lcw · 文本特征报告")
-        canvas_obj.drawRightString(page_w - doc_obj.rightMargin, footer_y - 1, f"第 {doc_obj.page} 页")
-        canvas_obj.restoreState()
-
-    doc.build(story, onFirstPage=draw_page, onLaterPages=draw_page)
-
-
-def generate_report(scan_path: Path, results_path: Path, out_dir: Path) -> dict[str, Any]:
-    scan = load_json(scan_path)
-    results = normalize_results(load_json(results_path))
-    rows = get_report_rows(scan, results)
-    summary = calculate_summary(scan, rows)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    html_path = out_dir / f"aigc-detox-lcw-report-{timestamp}.html"
-    pdf_path = out_dir / f"aigc-detox-lcw-report-{timestamp}.pdf"
-    summary_path = out_dir / f"aigc-detox-lcw-summary-{timestamp}.json"
-
-    html_path.write_text(render_html(scan, rows, summary), encoding="utf-8", newline="\n")
-    pdf_error = ""
-    try:
-        render_pdf(pdf_path, scan, rows, summary)
-    except Exception as exc:
-        pdf_error = str(exc)
-        pdf_path = Path("")
-
-    output = {
-        **summary,
-        "htmlPath": str(html_path.resolve()),
-        "pdfPath": str(pdf_path.resolve()) if str(pdf_path) else "",
-        "pdfError": pdf_error,
-        "reportPath": str(pdf_path.resolve()) if str(pdf_path) else str(html_path.resolve()),
-            }
-    write_json(summary_path, output)
-    output["summaryPath"] = str(summary_path.resolve())
-    return output
-
-
-def command_scan(args: argparse.Namespace) -> int:
-    source = Path(args.docx)
-    data = scan_docx(source, title=args.title, author=args.author, max_chars=args.max_chars, include_tables=args.include_tables)
-    if args.out:
-        write_json(Path(args.out), data)
-    print(json.dumps(data if not args.out else {"scanPath": str(Path(args.out).resolve()), "chunks": len(data["chunks"]), "totalChars": data["totalChars"]}, ensure_ascii=False, indent=2))
-    return 0
-
-
-def command_report(args: argparse.Namespace) -> int:
-    output = generate_report(Path(args.scan_json), Path(args.results_json), Path(args.out_dir))
-    print(json.dumps(output, ensure_ascii=False, indent=2))
-    return 0
-
-
-def command_features(args: argparse.Namespace) -> int:
-    """Scan deterministic features for a DOCX path, a text file, or literal text.
-
-    A leading positional that points at an existing .docx is read through the same
-    DOCX pipeline as `scan`, so `features paper.docx` actually measures the paper
-    instead of measuring the literal string "paper.docx".
-    """
-    text = args.text
-    source = "text"
-
-    if args.file:
-        path = Path(args.file)
-        if path.suffix.lower() == ".docx":
-            text, _ = read_docx_text(path)
-            source = "docx"
-        else:
-            text = path.read_text(encoding="utf-8")
-            source = "file"
-    elif text:
-        candidate = Path(text)
-        if candidate.suffix.lower() == ".docx":
-            if not candidate.exists():
-                print(f"aigc-detox-lcw error: docx not found: {text}", file=sys.stderr)
-                return 1
-            text, _ = read_docx_text(candidate)
-            source = "docx"
-        elif candidate.suffix.lower() in {".txt", ".md"} and candidate.exists():
-            text = candidate.read_text(encoding="utf-8")
-            source = "file"
-
-    if source != "text" and not text.strip():
-        print("aigc-detox-lcw error: no body text found in source", file=sys.stderr)
-        return 1
-
-    payload = asdict(scan_trace_features(text))
-    payload["source"] = source
-    print(json.dumps(payload, ensure_ascii=False, indent=2))
-    return 0
-
-
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="aigc-detox-lcw deterministic DOCX scanner and report generator")
-    sub = parser.add_subparsers(dest="command", required=True)
-
-    scan = sub.add_parser("scan", help="read DOCX and write chunk/traceFeatures JSON")
-    scan.add_argument("docx", help="source DOCX path")
-    scan.add_argument("--out", help="output scan JSON path")
-    scan.add_argument("--title", help="override document title")
-    scan.add_argument("--author", help="override author")
-    scan.add_argument("--max-chars", type=int, default=MAX_CHARS_PER_CHUNK, help="maximum Chinese-aware chars per chunk")
-    scan.add_argument("--include-tables", action="store_true", help="also scan text inside tables (skipped by default)")
-    scan.set_defaults(func=command_scan)
-
-    report = sub.add_parser("report", help="render HTML/PDF report from scan JSON and assistant results JSON")
-    report.add_argument("scan_json", help="scan JSON path")
-    report.add_argument("results_json", help="assistant-provided results JSON path")
-    report.add_argument("--out-dir", required=True, help="output directory")
-    report.set_defaults(func=command_report)
-
-    features = sub.add_parser("features", help="scan deterministic trace features for text")
-    features.add_argument("text", nargs="?", default="", help="DOCX path, text file path, or literal text")
-    features.add_argument("--file", help="UTF-8 text file to scan")
-    features.set_defaults(func=command_features)
-
-    return parser
+        c, r = row["chunk"], row["result"]
+        color = r.sensitivity
+        anchor = c["chunkId"]
+        loc = f'{esc(section_name(c))} · 第 {c["paragraphId"]} 段 · 字符 {c["start"]+1}–{c["end"]}'
+        bars.append(f'<a class="{color}" href="#{anchor}" title="{loc}" style="flex:{c["charCount"]}"></a>')
+        cards.append(f"""<article id="{anchor}" class="{color}">
+<header><b>{labels[color]}风险 · {100*r.styleScore:.1f} 分</b> {loc}</header>
+<p>{esc(row["text"])}</p><small>{esc(report_reason(r))}</small></article>""")
+    sections = "".join(f'<div>{esc(name)} · {sec["styleScore"]*100:.1f} 分 · {sec["chars"]} 字符</div>'
+                       for name, sec in summary["sections"].items())
+    counts = summary["riskChars"]
+    notes = {"insufficient_text":"可分析文字不足，仅供逐段检查。", "short":"短文本，结果容易波动。", "normal":""}
+    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{title} · LCW 中文写作自检</title><style>
+*{{box-sizing:border-box}} body{{margin:0;background:#f3f5f6;color:#172d33;font:16px/1.7 'Microsoft YaHei',sans-serif}}
+main{{width:min(94%,940px);margin:36px auto 80px}} h1{{font-size:clamp(22px,4vw,34px);line-height:1.4;margin:8px 0 12px;overflow-wrap:anywhere}}
+small,aside{{display:block;color:#51676e;font-size:14px}} .panel,article{{background:white;border:1px solid #dbe2e4;border-radius:10px;padding:20px;margin:12px 0}}
+nav{{overflow-x:auto}}.metrics{{display:flex;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:16px}}
+strong{{font-size:27px;display:block;font-variant-numeric:tabular-nums}}
+nav{{display:flex;gap:2px;height:16px;margin:14px 0}}nav a{{background:var(--line);min-width:1px}}
+nav a:hover,article:target{{outline:2px solid #156795}}article{{border-left:5px solid var(--line);scroll-margin-top:12px}}
+.low{{--line:#208161;--tint:#eef9f3}}.medium{{--line:#a0650b;--tint:#fff7e5}}.high{{--line:#bd3737;--tint:#fff1ef}}
+b{{color:var(--line);padding-right:12px}}p{{background:var(--tint);padding:12px;overflow-wrap:anywhere;white-space:pre-wrap;margin:12px 0}}
+button{{border:1px solid #b5c4c7;background:#fff;color:#284b55;border-radius:5px;padding:7px 12px;margin:6px 3px;cursor:pointer}}
+button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px}}summary{{cursor:pointer}}
+@media print{{main{{width:100%;margin:0}}article,article[hidden]{{display:block;break-inside:avoid}}button{{display:none}}body{{background:white}}}}
+</style><main><aside>LCW　/　论文自检　·　规则提示 · 离线检测　·　{esc(scan["createdAt"][:10])}</aside>
+<h1>{title}</h1><aside>{summary["totalChars"]:,} 个正文字符　·　{summary["paragraphCount"]} 个正文段落　·　{summary["fragmentCount"]} 个片段</aside>
+<section class="panel"><div class="metrics"><div>全文风格提示分<strong>{summary["styleScore"]*100:.1f} / 100</strong></div>
+<div>高风险字符占比<strong>{percent(counts["high"]/summary["totalChars"])}</strong></div>
+<div>中风险字符占比<strong>{percent(counts["medium"]/summary["totalChars"])}</strong></div>
+<div>低风险字符占比<strong>{percent(summary["remainingRatio"])}</strong></div></div>
+<div><b>请自行阅读全文、核对事实并自主修改</b></div><small>{esc(REPORT_NOTICE)}</small><small>{esc(REPORT_PRIVACY)}</small><small>{notes[info["lengthStatus"]]}{DETECTION_SCOPE}</small>
+<small>按非空白字符加权。中风险从 {CONFIG["medium"]*100:g} 分起，高风险从 {CONFIG["high"]*100:g} 分起。颜色仅表示本地风格特征提示，不代表文字创作来源。</small>
+<nav aria-label="按原文顺序，点击定位片段">{"".join(bars)}</nav><details><summary>章节分数与统计范围</summary>
+{sections}<small>段号按非空段落编号，包含标题。{"含表格" if scan.get("includeTables") else "默认不计表格"}，不计参考文献与不足 {REPORT_FRAGMENT_MIN_CHARS} 字符的短段。</small></details></section>
+<div id="choices"><button data-mode="all" aria-pressed="true">全部</button><button data-mode="high">高风险</button><button data-mode="medium">中风险</button><button data-mode="low">低风险</button> <small id="status" role="status"></small></div>
+{"".join(cards)}<aside>本工具只提供本地写作特征提示；没有身份认定或结果担保，也不会自动代写、自动编辑或自动送检。</aside>
+</main><script>
+function show(mode) {{
+ let n=0;
+ for(const el of document.querySelectorAll("article")){{el.hidden=mode!=="all"&&!el.classList.contains(mode); if(!el.hidden)n++}}
+ for(const b of document.querySelectorAll("button"))b.setAttribute("aria-pressed",b.dataset.mode===mode);
+ document.getElementById("status").textContent="显示 "+n+" 个片段";
+}}
+for(const b of document.querySelectorAll("button"))b.onclick=()=>show(b.dataset.mode);
+document.querySelector("nav").onclick=()=>show("all");
+</script></html>"""
 
 
 def force_utf8_stdout() -> None:
@@ -1527,16 +955,129 @@ def force_utf8_stdout() -> None:
             pass
 
 
-def main(argv: list[str] | None = None) -> int:
-    force_utf8_stdout()
-    parser = build_parser()
-    args = parser.parse_args(argv)
+def ensure_local_path(path: Path) -> Path:
+    """Reject UNC/network drives and existing symlink/reparse paths.
+
+    This does not control OS sync, external agents or every filesystem driver.
+    """
+    expanded = path.expanduser()
+    if os.name == "nt" and str(expanded).startswith(("\\\\", "//")):
+        raise ValueError("请先将文稿复制到本机磁盘；不支持网络共享路径")
+    absolute = Path(os.path.abspath(expanded))
+    if os.name == "nt":
+        import ctypes
+        if ctypes.windll.kernel32.GetDriveTypeW(str(absolute.anchor)) not in (2, 3, 5, 6):
+            raise ValueError("不支持网络磁盘；请使用本机目录")
+    # Walk from root downward: don't follow an existing link in a parent.
+    for candidate in (*reversed(absolute.parents), absolute):
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
+            raise ValueError("为避免通过重定向或同步占位文件访问非本地数据，请使用普通本机文件夹")
+    return absolute
+
+
+def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
+    chunks = scan["chunks"]
+    total = sum(c["charCount"] for c in chunks)
+    if not total or total != scan["totalChars"] or len(chunks) != len(results):
+        raise ValueError("没有可分析正文，或片段统计不一致")
+    counts = {k:0 for k in ("low", "medium", "high")}
+    rows, entries, sections = [], [], {}
+    score = 0.0
+    for c, r in zip(chunks, results, strict=True):
+        n, value, risk = c["charCount"], r["styleScore"], r["risk"]
+        if c["chunkId"] != r["chunkId"] or not 0 <= value <= 1 or risk not in counts:
+            raise ValueError("无效片段结果")
+        counts[risk] += n
+        score += n*value
+        r_obj=Result(c["chunkId"], risk, value, r["reason"], r["signals"])
+        rows.append(dict(chunk=c,result=r_obj,text=c["text"]))
+        section = section_name(c)
+        s = sections.setdefault(section, {"chars":0,"sum":0.0})
+        s["chars"]+=n; s["sum"]+=n*value
+        entries.append({k:c[k] for k in ("chunkId","paragraphId","start","end","charCount")} |
+                       {"styleScore":value,"risk":risk,"signals":r["signals"]})
+    for s in sections.values():
+        s["styleScore"]=round(s.pop("sum")/s["chars"],6)
+    flagged=counts["medium"]+counts["high"]
+    return rows,{"schemaVersion":1,"version":VERSION,"method":"local-rules","scoreSource":"local-style-rules",
+                 "sourceSha256":scan["sourceSha256"],"styleScore":round(score/total,6),
+                 "riskChars":counts,"flaggedRatio":flagged/total,"remainingRatio":counts["low"]/total,
+                 "flaggedChars":flagged,"totalChars":total,"fragmentCount":len(rows),
+                 "paragraphCount":len({c["paragraphId"] for c in chunks}),"languageInfo":scan["languageInfo"],
+                 "sections":sections,"thresholds":{"medium":CONFIG["medium"],"high":CONFIG["high"]},
+                 "segments":entries,"notice":USE_NOTICE,"privacy":PRIVACY_NOTICE}
+
+
+def detect(path: Path, out_dir: Path, include_tables=False):
+    path=ensure_local_path(path)
+    out=ensure_local_path(out_dir)
+    if path.suffix.lower() not in (".docx",".txt",".md") or not path.is_file():
+        raise ValueError("请选择存在的 DOCX、UTF-8 TXT 或 Markdown 本机文件")
+    if out.exists() and not out.is_dir():
+        raise ValueError("输出位置必须是目录")
+    scan=scan_docx(path,include_tables=include_tables)
+    rows,summary=summarize_local(scan,score_chunks(scan["chunks"]))
+    folder=out/datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    # Each run creates a fresh report folder; never overwrite existing input/output.
+    folder.mkdir(parents=True,exist_ok=False)
+    html_path=folder/"写作自检报告.html"
+    pdf_path=folder/"写作自检报告.pdf"
+    summary_path=folder/"摘要.json"
+    with html_path.open("x",encoding="utf8",newline="\n") as f:
+        f.write(local_html(scan,rows,summary))
+    pdf_error=""
     try:
-        return int(args.func(args))
+        from lcw_pdf import render_local_pdf
+        render_local_pdf(pdf_path,scan,rows,summary,font_candidates=cjk_font_candidates,
+                         section_name=section_name,report_reason=report_reason,
+                         use_notice=REPORT_NOTICE,privacy_notice=REPORT_PRIVACY,scope_text=DETECTION_SCOPE)
     except Exception as exc:
-        print(f"aigc-detox-lcw error: {exc}", file=sys.stderr)
+        # Remove only the incomplete output created in this fresh private run folder.
+        if pdf_path.is_file():
+            pdf_path.unlink()
+        pdf_error=str(exc)
+        pdf_path=None
+    output=summary | {"htmlPath":str(html_path),"pdfPath":str(pdf_path) if pdf_path else "",
+                      "pdfError":pdf_error,"summaryPath":str(summary_path)}
+    write_json(summary_path,output)
+    return output
+
+
+def main(argv=None):
+    force_utf8_stdout()
+    parser=argparse.ArgumentParser(prog="lcw-writing-check",
+        description="只读、本地中文写作自检。不是 AI 生成概率，不替你改写，不担保检测结果。")
+    parser.add_argument("--version",action="version",version=VERSION)
+    commands=parser.add_subparsers(dest="command",required=True)
+    cmd=commands.add_parser("detect",help="选取一份本地文稿并生成只读检查报告")
+    cmd.add_argument("document",nargs="?",help="省略时使用本机文件选择框")
+    cmd.add_argument("--out-dir",default="report",help="本地报告目录")
+    cmd.add_argument("--include-tables",action="store_true",help="明确需要时将表格文本纳入")
+    args=parser.parse_args(argv)
+    # Every actual use shows the reminders. No persistent user or installation ID.
+    print(USE_NOTICE+"\n"+PRIVACY_NOTICE,file=sys.stderr,flush=True)
+    try:
+        if not args.document:
+            from tkinter import Tk,filedialog
+            window=Tk()
+            window.withdraw()
+            try:
+                args.document=filedialog.askopenfilename(parent=window,title="选择本地文稿（只读自检）",
+                    filetypes=[("支持的文稿","*.docx *.txt *.md")])
+            finally:
+                window.destroy()
+            if not args.document:return 0
+        result=detect(Path(args.document),Path(args.out_dir),args.include_tables)
+        print(json.dumps({k:result[k] for k in ("styleScore","totalChars","fragmentCount","htmlPath","pdfPath","pdfError","summaryPath")},ensure_ascii=False,indent=2))
+        return 0
+    except Exception as exc:
+        print(f"本地检测未完成：{exc}",file=sys.stderr)
         return 1
 
 
-if __name__ == "__main__":
+if __name__=="__main__":
     raise SystemExit(main())

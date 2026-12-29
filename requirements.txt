@@ -1,0 +1,3 @@
+# Runtime dependencies; versions used in the local release verification.
+python-docx==1.2.0
+reportlab==5.0.0
