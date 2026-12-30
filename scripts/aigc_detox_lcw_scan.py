@@ -46,15 +46,15 @@ MAX_CHARS_PER_CHUNK = CONFIG['max_chars']
 REPORT_FRAGMENT_MIN_CHARS = CONFIG['min_fragment']
 DETECTION_SCOPE = "本公开版仅用本地规则检查写作特征；中文学术文本为主，英文和短文本证据有限。风格分不等于 AI 生成概率。"
 USE_NOTICE = ("本工具仅在本机检查写作风格，提示可能需要复核的部分；不是作者身份鉴定，"
-              "不认定学术不端，不对检测结果、学业评价或其他结果作任何担保。"
+              "低分不证明人工写作，高分不证明 AI 写作；不认定学术不端，不担保检测、学业或其他结果。"
               "请阅读全文、核对事实，并由你自己修改；本次检测不会修改原稿；工具不会自动代写文章。另存编辑仅执行你明确批准的具体修改。")
 PRIVACY_NOTICE = ("默认检测不上传文稿、不向维护者发送数据、无遥测。"
                   "报告含原文，请保存在本地；第三方 Agent、浏览器、系统同步及云盘行为不受本工具控制。")
-REPORT_NOTICE = ("本地风格提示，不鉴定作者、不认定学术不端，不担保检测或学业结果。"
+REPORT_NOTICE = ("风格提示不是来源判断：低分不证明人工写作，高分不证明 AI 写作，不担保检测或学业结果。"
                  "请阅读全文、核实事实、自主判断与修改；本次检测不改原稿，不自动代写。")
 REPORT_PRIVACY = ("默认检测不上传、不向维护者发数据、无遥测。报告含原文，请妥善保存；"
                   "第三方 Agent、浏览器、同步盘的行为不受本工具控制。")
-VERSION = "1.0.0-public-rc3"
+VERSION = "1.0.0-public-rc4"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -948,7 +948,7 @@ def local_html(scan: dict, rows: list[dict], summary: dict) -> str:
         protected = "、".join(f"{label} {counts[key]} 项" for key,label in
                     (("numbers","数字"),("quantities","数值单位"),("citations","引用"),("models","术语型号")))
         cards.append(f"""<article id="{anchor}" class="{color}">
-<header><b>{labels[color]}风险 · {100*r.styleScore:.1f} 分</b> {loc}</header>
+<header><b>{labels[color]}提示 · {100*r.styleScore:.1f} 分</b> {loc}</header>
 <p>{esc(row["text"])}</p><small>{esc(report_reason(r))}</small>
 <details class="strategy" {"open" if plan["decision"] == "targeted_review" else ""}><summary>润色建议 · {esc(primary["label"])}</summary>
 <small>依据：{esc(evidence)}</small><small>{esc(primary["action"])}</small>
@@ -963,7 +963,7 @@ def local_html(scan: dict, rows: list[dict], summary: dict) -> str:
                             for e in coverage["excludedSections"])
     coverage_details = (
         f'<div><b>检测范围：{coverage["analyzedChars"]:,} / {coverage["extractedChars"]:,} 字符（{percent(coverage["coverageRatio"])}）</b></div>'
-        f'<small>未纳入 {coverage["excludedChars"]:,} 字符，其中表格 {coverage["excludedTableChars"]:,}。未检测不等于低风险。{esc(coverage["scope"])}</small>'
+        f'<small>未纳入 {coverage["excludedChars"]:,} 字符，其中表格 {coverage["excludedTableChars"]:,}。未检测不等于低提示。{esc(coverage["scope"])}</small>'
         + ('<details><summary>查看未纳入的段落编号及字符数</summary><table><thead><tr><th>段号</th><th>未纳入字符</th><th>原因</th></tr></thead><tbody>'
            + excluded_rows + '</tbody></table></details>' if excluded_rows else '')
     )
@@ -987,16 +987,16 @@ button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px
 </style><main><aside>橘子中文写作自检　·　规则提示 · 离线检测　·　{esc(scan["createdAt"][:10])}</aside>
 <h1>{title}</h1><aside>{summary["totalChars"]:,} 个正文字符　·　{summary["paragraphCount"]} 个正文段落　·　{summary["fragmentCount"]} 个片段</aside>
 <section class="panel"><div class="metrics"><div>纳入正文风格提示分<strong>{summary["styleScore"]*100:.1f} / 100</strong></div>
-<div>高风险字符占比<strong>{percent(counts["high"]/summary["totalChars"])}</strong></div>
-<div>中风险字符占比<strong>{percent(counts["medium"]/summary["totalChars"])}</strong></div>
-<div>低风险字符占比<strong>{percent(summary["remainingRatio"])}</strong></div></div>
+<div>高提示字符占比<strong>{percent(counts["high"]/summary["totalChars"])}</strong></div>
+<div>中提示字符占比<strong>{percent(counts["medium"]/summary["totalChars"])}</strong></div>
+<div>低提示字符占比<strong>{percent(summary["remainingRatio"])}</strong></div></div>
 <div><b>请自行阅读全文、核对事实并自主修改</b></div><small>{esc(REPORT_NOTICE)}</small><small>{esc(REPORT_PRIVACY)}</small><small>{notes[info["lengthStatus"]]}{DETECTION_SCOPE}</small>
 {coverage_details}
-<small>按非空白字符加权。中风险从 {CONFIG["medium"]*100:g} 分起，高风险从 {CONFIG["high"]*100:g} 分起。颜色仅表示本地风格特征提示，不代表文字创作来源。</small>
+<small>按非空白字符加权。中提示从 {CONFIG["medium"]*100:g} 分起，高提示从 {CONFIG["high"]*100:g} 分起。颜色仅表示本地风格特征提示，不代表文字创作来源。</small>
 <small>润色策略（主策略分布，仅供人工复核）：{esc(strategy_overview)}。</small>
 <nav aria-label="按原文顺序，点击定位片段">{"".join(bars)}</nav><details><summary>章节分数与统计范围</summary>
 {sections}<small>段号按非空段落编号，包含标题。{"含表格" if scan.get("includeTables") else "默认不计表格"}，不计参考文献及其后内容与不足 {REPORT_FRAGMENT_MIN_CHARS} 字符的短段。</small></details></section>
-<div id="choices"><button data-mode="all" aria-pressed="true">全部</button><button data-mode="high">高风险</button><button data-mode="medium">中风险</button><button data-mode="low">低风险</button> <small id="status" role="status"></small></div>
+<div id="choices"><button data-mode="all" aria-pressed="true">全部</button><button data-mode="high">高提示</button><button data-mode="medium">中提示</button><button data-mode="low">低提示</button> <small id="status" role="status"></small></div>
 {"".join(cards)}<aside>本工具只提供本地写作特征提示；没有身份认定或结果担保，也不会自动代写、自动编辑或自动送检。</aside>
 </main><script>
 function show(mode) {{
@@ -1074,6 +1074,8 @@ def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
         s["styleScore"]=round(s.pop("sum")/s["chars"],6)
     flagged=counts["medium"]+counts["high"]
     return rows,{"schemaVersion":1,"version":VERSION,"method":"local-rules","scoreSource":"local-style-rules",
+                 "assessmentScope":"writing-style-only",
+                 "interpretation":"低分不证明人工写作，高分不证明 AI 写作；分数不能换算为来源概率。",
                  "sourceSha256":scan["sourceSha256"],"styleScore":round(score/total,6),
                  "riskChars":counts,"flaggedRatio":flagged/total,"remainingRatio":counts["low"]/total,
                  "flaggedChars":flagged,"totalChars":total,"fragmentCount":len(rows),

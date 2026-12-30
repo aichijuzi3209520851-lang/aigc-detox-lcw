@@ -112,7 +112,7 @@ def test_coverage_counts_and_report(tmp_path):
     assert c["excludedChars"]+c["analyzedChars"]==expected
     assert sum(x["excludedChars"] for x in c["excludedSections"])+c["excludedTableChars"]==c["excludedChars"]
     page=Path(result["htmlPath"]).read_text("utf8")
-    assert "未检测不等于低风险" in page and "查看未纳入的段落编号" in page
+    assert "未检测不等于低提示" in page and "查看未纳入的段落编号" in page
     import pymupdf
     with pymupdf.open(result["pdfPath"]) as pdf:
         text="".join(p.get_text() for p in pdf)
@@ -165,7 +165,7 @@ def test_windows_launcher_prefers_installed_environment(tmp_path):
     proc=subprocess.run([os.environ["COMSPEC"],"/d","/c","launch.cmd","sample.docx"],cwd=local,env=env,input=b"\n",capture_output=True,timeout=60)
     assert proc.returncode==0,(proc.stdout,proc.stderr)
     result=json.loads(next((local/"report").rglob("摘要.json")).read_text("utf8"))
-    assert result["version"]=="1.0.0-public-rc3" and result["fragmentCount"]==7
+    assert result["version"]==scan.VERSION and result["fragmentCount"]==7
     assert Path(result["pdfPath"]).is_file()
     bad=subprocess.run([os.environ["COMSPEC"],"/d","/c","launch.cmd","missing.docx"],cwd=local,env=env,input=b"\n",capture_output=True,timeout=60)
     assert bad.returncode==1

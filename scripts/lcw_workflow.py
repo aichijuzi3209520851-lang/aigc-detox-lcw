@@ -124,7 +124,7 @@ del{{background:#ffdfdf;color:#8c2424}} ins{{background:#d8f3e0;color:#17582e;te
 </style><main><h1>橘子中文写作自检 · 前后对比</h1>
 <p class="note">本地规则提示不是 AI 写作率、身份鉴定或任何平台的检测结论。分数变化不是通过标准；请自行阅读全文、核对事实。</p>
 <table><thead><tr><th>指标</th><th>改前</th><th>改后</th></tr></thead><tbody>{metrics}</tbody></table>
-<p>覆盖范围以各报告为准，未纳入的文字不等于低风险；覆盖变化时不能只比较分数。</p>
+<p>覆盖范围以各报告为准，未纳入的文字不等于低提示；低分不证明人工写作，高分不证明 AI 写作。覆盖变化时不能只比较分数。</p>
 <p>改前：<a href="{href(before, "htmlPath")}">逐段 HTML 报告</a> · <a href="{href(before, "pdfPath")}">PDF 报告</a></p>
 <p>改后：<a href="{href(after, "htmlPath")}">逐段 HTML 报告</a> · <a href="{href(after, "pdfPath")}">PDF 报告</a></p>
 <h2>事实及内容复核：{esc(diff["verdict"])}</h2><ul>{problems}</ul>

@@ -63,10 +63,10 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
 
     def risk_palette(value: float) -> tuple[str, Any, Any]:
         if value >= CONFIG["high"]:
-            return "高风险", colors.HexColor("#D93025"), colors.HexColor("#FDECEC")
+            return "高提示", colors.HexColor("#D93025"), colors.HexColor("#FDECEC")
         if value >= CONFIG["medium"]:
-            return "中风险", colors.HexColor("#B06000"), colors.HexColor("#FFF4D8")
-        return "低风险", colors.HexColor("#188038"), colors.HexColor("#E6F4EA")
+            return "中提示", colors.HexColor("#B06000"), colors.HexColor("#FFF4D8")
+        return "低提示", colors.HexColor("#188038"), colors.HexColor("#E6F4EA")
 
     class DistributionBars(Flowable):
         def __init__(self, values: list[float], height: float = 22 * mm) -> None:
@@ -256,9 +256,9 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
     def metric_table() -> Table:
         values = [
             (f"{summary['styleScore']*100:.1f}", "风格提示分 / 100", blue_dark, soft_blue),
-            (percent(summary["flaggedRatio"]), "中高风险占比", amber, soft_amber),
-            (percent(summary["remainingRatio"]), "低风险占比", green, soft_green),
-            (str(summary["flaggedChars"]), "中高风险字符", red, soft_red),
+            (percent(summary["flaggedRatio"]), "中高提示占比", amber, soft_amber),
+            (percent(summary["remainingRatio"]), "低提示占比", green, soft_green),
+            (str(summary["flaggedChars"]), "中高提示字符", red, soft_red),
             (str(summary["totalChars"]), "纳入正文字符", blue_dark, soft_blue),
         ]
         value_cells = []
@@ -310,14 +310,14 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         paragraph(privacy_notice, note_style),
         paragraph(f"检测覆盖：{summary['coverage']['analyzedChars']:,}/{summary['coverage']['extractedChars']:,} 字符；"
                   f"未纳入 {summary['coverage']['excludedChars']:,}（表格 {summary['coverage']['excludedTableChars']:,}）。"
-                  "未检测不等于低风险。页眉页脚、批注、脚注和图片文字不计；参考文献及其后默认排除。", note_style),
+                  "未检测不等于低提示。页眉页脚、批注、脚注和图片文字不计；参考文献及其后默认排除。", note_style),
         Spacer(1, 6 * mm),
         section_title(f"片段分布图（{summary['fragmentCount']} 段）"),
         Spacer(1, 3 * mm),
         DistributionBars([row["result"].styleScore for row in rows]),
         Spacer(1, 2 * mm),
         Table(
-            [[pill("低风险", soft_green, green), pill("中风险", soft_amber, amber), pill("高风险", soft_red, red)]],
+            [[pill("低提示", soft_green, green), pill("中提示", soft_amber, amber), pill("高提示", soft_red, red)]],
             colWidths=[content_width / 3] * 3,
             hAlign="LEFT",
         ),

@@ -51,6 +51,8 @@ def check_report(out, summary):
     assert "&lt;script&gt;测试标记&lt;/script&gt;" in h
     assert "connect-src 'none'" in h and "default-src 'none'" in h
     assert not re.search(r'(?:src|href)\s*=\s*["\'](?:https?:|//)',h,re.I)
+    assert "低分不证明人工写作" in h and "高分不证明 AI 写作" in h
+    assert summary["assessmentScope"]=="writing-style-only"
     assert "维护者" in h and "自行阅读全文" in h and "不担保" in h and "不自动代写" in h
     with pymupdf.open(summary["pdfPath"]) as pdf:
         text=norm("".join(p.get_text() for p in pdf))

@@ -1,0 +1,2187 @@
+{
+  "schemaVersion": 1,
+  "projectVersion": "1.0.0-public-rc3",
+  "baselineCommit": "782805bd9805ed57eda22e5c6d0ab41833132f9a",
+  "seed": "LCW-external-audit-20261230-v1",
+  "thresholds": [
+    0.3,
+    0.65
+  ],
+  "selectedRows": 9151,
+  "overlaps": {
+    "uniqueNormalizedTexts": 9151,
+    "repeatedRows": 0,
+    "conflictingLabelGroups": 0,
+    "crossBenchmarkGroups": 0
+  },
+  "selection": "C-ReD academic all rows, 250 per other domain/generator via fixed ID hash; NLPCC all labeled Phase 2 rows",
+  "sources": [
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/composition/CReD_composition_deepseek-r1.csv",
+      "local": "cred\\composition\\CReD_composition_deepseek-r1.csv",
+      "size": 3396434,
+      "gitBlob": "283cf6d17370606289691e190dfcd05c559e158c",
+      "sha256": "cb977c507be5f6eb45cc44ed633d40995e3e577dc6c90cb6a080531b5a94a9ac",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "composition_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 1081
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/composition/CReD_composition_gpt-4o.csv",
+      "local": "cred\\composition\\CReD_composition_gpt-4o.csv",
+      "size": 3500544,
+      "gitBlob": "623c03d2632cfb0746411eb9793176abc9dab9f4",
+      "sha256": "0a884e3c1aac117b2034cb55b29246bc024f68d2d62eecfd23bfeb2b39975e73",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "composition_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 1073
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/composition/CReD_composition_human.csv",
+      "local": "cred\\composition\\CReD_composition_human.csv",
+      "size": 2943201,
+      "gitBlob": "9b172b05fead479f7f6f26ff214d0c8571b70da3",
+      "sha256": "7a22c744dac5bdd3ff4391e71f0351c384f24f7030b554dac48dfb8a185b394e",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "composition_title",
+        "year"
+      ],
+      "rows": 1081
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/composition/CReD_composition_qwen-2.5.csv",
+      "local": "cred\\composition\\CReD_composition_qwen-2.5.csv",
+      "size": 2722316,
+      "gitBlob": "5f1da5641457e1874c67ef76a1569b48369c9f3d",
+      "sha256": "565d13d79162dce7ced318638e02dbff41b076aaed05f07f4f2bd05a2a7832e5",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "composition_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 1081
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/film review/CReD_film_review_deepseek-r1.csv",
+      "local": "cred\\film review\\CReD_film_review_deepseek-r1.csv",
+      "size": 2295822,
+      "gitBlob": "2db650d4548ec08be8f866be7d31d18b106e4070",
+      "sha256": "98b5486929211acef4125b5871a37dfb3c6c6b4762b2df359dc523c5a1d92f2c",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "film_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2960
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/film review/CReD_film_review_gpt-4o.csv",
+      "local": "cred\\film review\\CReD_film_review_gpt-4o.csv",
+      "size": 2231084,
+      "gitBlob": "573628272c85a3cbc204ac45c7431545981858fa",
+      "sha256": "b613dca493682bf39af15b64317b57eae61af6ac50e01be5f788454e78a67a56",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "film_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2960
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/film review/CReD_film_review_human.csv",
+      "local": "cred\\film review\\CReD_film_review_human.csv",
+      "size": 1187422,
+      "gitBlob": "4452e075fa65306c0def6d290b1749ff48915c48",
+      "sha256": "74c735b8ec4686fd555bb91898d1b4594f1f28b9b347fc97bae0db8f14316d75",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "film_title"
+      ],
+      "rows": 2960
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/film review/CReD_film_review_qwen-2.5.csv",
+      "local": "cred\\film review\\CReD_film_review_qwen-2.5.csv",
+      "size": 2252431,
+      "gitBlob": "010d6ef884b4e18e9f873447df5987d8d6d2f1bf",
+      "sha256": "77d4dae3541c6306012b6d3aeaa3f45f0e8f213ea54e6f2bb077bb333b19a3b7",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "film_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2960
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/news/CReD_news_deepseek-r1.csv",
+      "local": "cred\\news\\CReD_news_deepseek-r1.csv",
+      "size": 5399644,
+      "gitBlob": "efdaab8a2dcc4357b57fa9b317842e9796d4750e",
+      "sha256": "33d0075747245f5bff3b3acdf3c402e3d0210e81f9696f02e06e7bb2fc6b3bf5",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "news_title",
+        "news_category",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2969
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/news/CReD_news_gpt-4o.csv",
+      "local": "cred\\news\\CReD_news_gpt-4o.csv",
+      "size": 6575977,
+      "gitBlob": "ba431118be9bcf1e85b6c63f40f2906c412dac94",
+      "sha256": "00ca9625b5f57f3aa1ce235375661b21fcc0aecf318d99208c43f70d4293bc0c",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "news_title",
+        "news_category",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2988
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/news/CReD_news_human.csv",
+      "local": "cred\\news\\CReD_news_human.csv",
+      "size": 3791165,
+      "gitBlob": "3619b929be7da8f0a127a0c1d76ca7d167857316",
+      "sha256": "30aec5cadcc4bb8b28cf267bf1cc23f1f763fa1083bc0c80f6d2d65af147e3be",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "news_title",
+        "news_category"
+      ],
+      "rows": 3000
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/news/CReD_news_qwen-2.5.csv",
+      "local": "cred\\news\\CReD_news_qwen-2.5.csv",
+      "size": 5233962,
+      "gitBlob": "b51b9cf546fb755dffa3e12d304d1efdd6b6b01e",
+      "sha256": "5bcc3c3eadc532ea7d4bb8583d94dfd91b59f249c38a3936f89afc48ade54436",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "news_title",
+        "news_category",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2995
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/paper/CReD_paper_deepseek-r1.csv",
+      "local": "cred\\paper\\CReD_paper_deepseek-r1.csv",
+      "size": 3073358,
+      "gitBlob": "2d8343eeca46c395a8e64c546d11eddc0acb81e0",
+      "sha256": "4685da4d97caad4487b3ff5a751d4e081988bd47eef99562f80f539b1ff45fb5",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "extra_text",
+        "paper_title",
+        "keyword",
+        "category",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 999
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/paper/CReD_paper_gpt-4o.csv",
+      "local": "cred\\paper\\CReD_paper_gpt-4o.csv",
+      "size": 3019964,
+      "gitBlob": "beabf47c8c698820b679249cf75ea4bafdb46557",
+      "sha256": "7e32e1c3c2f2ea8a2d83fcbe4952d2b72a4d2b7bd6dc9b24e65e64196679363e",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "extra_text",
+        "paper_title",
+        "keyword",
+        "category",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 1000
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/paper/CReD_paper_human.csv",
+      "local": "cred\\paper\\CReD_paper_human.csv",
+      "size": 1811850,
+      "gitBlob": "3ee1677a494481c5c3a59e7ef905b8f28b673213",
+      "sha256": "55e347b6d9e1e6df9dadaaf0c5c121052159da23b0d79c708fbdf2683b9d2918",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "extra_text",
+        "paper_title",
+        "keyword",
+        "category",
+        "year"
+      ],
+      "rows": 1000
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/paper/CReD_paper_qwen-2.5.csv",
+      "local": "cred\\paper\\CReD_paper_qwen-2.5.csv",
+      "size": 2667297,
+      "gitBlob": "3656bb2719e627bba16af67a2574395c77c3754f",
+      "sha256": "1b480ab161447ac806819a2e15ea033caaee9c5951b386e2dec0054eb6502bd8",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "extra_text",
+        "paper_title",
+        "keyword",
+        "category",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 1000
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/question answer/CReD_question_answer_deepseek-r1.csv",
+      "local": "cred\\question answer\\CReD_question_answer_deepseek-r1.csv",
+      "size": 5139659,
+      "gitBlob": "bf0ab6f56bf256fb91957af4dc0062b09f998883",
+      "sha256": "0d30186822963a73426823a3ddb9583e6990ec8adff5f3a80ebcb3fe45650493",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "question_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2869
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/question answer/CReD_question_answer_gpt-4o.csv",
+      "local": "cred\\question answer\\CReD_question_answer_gpt-4o.csv",
+      "size": 5875635,
+      "gitBlob": "2d6cd2b79f340d9ea8217d75f929164454a0217b",
+      "sha256": "471c4eca8310aae50ed39ad60f6c45cf17e39d33fd456cff1310877f9328398c",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "question_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2864
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/question answer/CReD_question_answer_human.csv",
+      "local": "cred\\question answer\\CReD_question_answer_human.csv",
+      "size": 3986774,
+      "gitBlob": "1912f3ef273c92b00c73add90e1cb7d11d189d3f",
+      "sha256": "e1373fc339e147821016f770780aaa1987f932487ab795a08f15549ef7a4edd9",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "question_title"
+      ],
+      "rows": 2956
+    },
+    {
+      "repo": "HeraldofLight/C-ReD",
+      "commit": "b90072cd218b6ebdbd1d1478ce6e439677f18192",
+      "source": "benchmark data/question answer/CReD_question_answer_qwen-2.5.csv",
+      "local": "cred\\question answer\\CReD_question_answer_qwen-2.5.csv",
+      "size": 4818821,
+      "gitBlob": "1dc7fe04ae6eb1986cd25dd2606e45c71569ea8e",
+      "sha256": "5ce3dcfec64892c21ab2df2cdb3aec6437a909137cdc83397bd507ca410f6d8f",
+      "fields": [
+        "id",
+        "text",
+        "label",
+        "type",
+        "length",
+        "attribution",
+        "question_title",
+        "original_id",
+        "prompt"
+      ],
+      "rows": 2952
+    },
+    {
+      "repo": "NLP2CT/NLPCC-2026-Task6-Detection",
+      "commit": "961a485fa72f9821d6315836d46c9d94818b18b1",
+      "source": "data/testp2.json",
+      "local": "nlpcc\\testp2.json",
+      "size": 3308076,
+      "gitBlob": "2e5c6b92ddff38d10be5d11ee4416c2c5043f2b1",
+      "sha256": "7700f713b975911bea994378648c2117a6d0971fe89222b8911e70e98beaa749",
+      "rows": 1152,
+      "fields": [
+        "id",
+        "text",
+        "label"
+      ]
+    },
+    {
+      "repo": "NLP2CT/NLPCC-2026-Task6-Detection",
+      "commit": "961a485fa72f9821d6315836d46c9d94818b18b1",
+      "source": "data/testp2_testing_label.json",
+      "local": "nlpcc\\testp2_testing_label.json",
+      "size": 3298859,
+      "gitBlob": "7a02fd5271a4e05ed92642bc134547fdd581549d",
+      "sha256": "c8738cd9cf826a4bec59d9151ee91bc8c6748e82afdabf55f1e97d48fc6c3f40",
+      "rows": 1152,
+      "fields": [
+        "id",
+        "text",
+        "label"
+      ]
+    }
+  ],
+  "elapsedSeconds": 93.021,
+  "cred": {
+    "all": {
+      "human": {
+        "n": 2000,
+        "scored": 1985,
+        "unscored": 15,
+        "scoreMedian": 0.0,
+        "scoreMean": 0.068338,
+        "meanCharacterCoverage": 0.9925,
+        "lengthStatus": {
+          "normal": 207,
+          "short": 1159,
+          "unscored": 15,
+          "insufficient_text": 619
+        },
+        "thresholds": {
+          "0.3": {
+            "flagged": 171,
+            "rate": 0.086146,
+            "wilson95": [
+              0.074588,
+              0.099303
+            ]
+          },
+          "0.65": {
+            "flagged": 0,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.001932
+            ]
+          }
+        }
+      },
+      "generated": {
+        "n": 5999,
+        "scored": 5997,
+        "unscored": 2,
+        "scoreMedian": 0.277517,
+        "scoreMean": 0.281561,
+        "meanCharacterCoverage": 0.999667,
+        "lengthStatus": {
+          "normal": 940,
+          "short": 3578,
+          "insufficient_text": 1479,
+          "unscored": 2
+        },
+        "thresholds": {
+          "0.3": {
+            "flagged": 2865,
+            "rate": 0.477739,
+            "wilson95": [
+              0.465115,
+              0.490391
+            ]
+          },
+          "0.65": {
+            "flagged": 213,
+            "rate": 0.035518,
+            "wilson95": [
+              0.031123,
+              0.040507
+            ]
+          }
+        }
+      },
+      "auroc": 0.816499,
+      "thresholds": {
+        "0.3": {
+          "tp": 2865,
+          "tn": 1814,
+          "fp": 171,
+          "fn": 3132,
+          "fpr": 0.086146,
+          "tpr": 0.477739,
+          "fnr": 0.522261,
+          "balancedAccuracy": 0.695796,
+          "positiveF1": 0.634341,
+          "fpr95": [
+            0.074588,
+            0.099303
+          ],
+          "tpr95": [
+            0.465115,
+            0.490391
+          ]
+        },
+        "0.65": {
+          "tp": 213,
+          "tn": 1985,
+          "fp": 0,
+          "fn": 5784,
+          "fpr": 0.0,
+          "tpr": 0.035518,
+          "fnr": 0.964482,
+          "balancedAccuracy": 0.517759,
+          "positiveF1": 0.068599,
+          "fpr95": [
+            0.0,
+            0.001932
+          ],
+          "tpr95": [
+            0.031123,
+            0.040507
+          ]
+        }
+      }
+    },
+    "domains": {
+      "composition": {
+        "human": {
+          "n": 250,
+          "scored": 250,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.019125,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "normal": 169,
+            "short": 81
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 1,
+              "rate": 0.004,
+              "wilson95": [
+                0.000706,
+                0.022306
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.015133
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 750,
+          "scored": 750,
+          "unscored": 0,
+          "scoreMedian": 0.148844,
+          "scoreMean": 0.177506,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "normal": 538,
+            "short": 211,
+            "insufficient_text": 1
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 170,
+              "rate": 0.226667,
+              "wilson95": [
+                0.19814,
+                0.257979
+              ]
+            },
+            "0.65": {
+              "flagged": 4,
+              "rate": 0.005333,
+              "wilson95": [
+                0.002076,
+                0.013632
+              ]
+            }
+          }
+        },
+        "auroc": 0.853432,
+        "thresholds": {
+          "0.3": {
+            "tp": 170,
+            "tn": 249,
+            "fp": 1,
+            "fn": 580,
+            "fpr": 0.004,
+            "tpr": 0.226667,
+            "fnr": 0.773333,
+            "balancedAccuracy": 0.611333,
+            "positiveF1": 0.369164,
+            "fpr95": [
+              0.000706,
+              0.022306
+            ],
+            "tpr95": [
+              0.19814,
+              0.257979
+            ]
+          },
+          "0.65": {
+            "tp": 4,
+            "tn": 250,
+            "fp": 0,
+            "fn": 746,
+            "fpr": 0.0,
+            "tpr": 0.005333,
+            "fnr": 0.994667,
+            "balancedAccuracy": 0.502667,
+            "positiveF1": 0.01061,
+            "fpr95": [
+              0.0,
+              0.015133
+            ],
+            "tpr95": [
+              0.002076,
+              0.013632
+            ]
+          }
+        }
+      },
+      "film review": {
+        "human": {
+          "n": 250,
+          "scored": 239,
+          "unscored": 11,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.054533,
+          "meanCharacterCoverage": 0.956,
+          "lengthStatus": {
+            "unscored": 11,
+            "insufficient_text": 239
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 31,
+              "rate": 0.129707,
+              "wilson95": [
+                0.092903,
+                0.178226
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.015819
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 750,
+          "scored": 750,
+          "unscored": 0,
+          "scoreMedian": 0.302324,
+          "scoreMean": 0.242938,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "insufficient_text": 749,
+            "short": 1
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 428,
+              "rate": 0.570667,
+              "wilson95": [
+                0.53497,
+                0.605643
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.005096
+              ]
+            }
+          }
+        },
+        "auroc": 0.762909,
+        "thresholds": {
+          "0.3": {
+            "tp": 428,
+            "tn": 208,
+            "fp": 31,
+            "fn": 322,
+            "fpr": 0.129707,
+            "tpr": 0.570667,
+            "fnr": 0.429333,
+            "balancedAccuracy": 0.72048,
+            "positiveF1": 0.708023,
+            "fpr95": [
+              0.092903,
+              0.178226
+            ],
+            "tpr95": [
+              0.53497,
+              0.605643
+            ]
+          },
+          "0.65": {
+            "tp": 0,
+            "tn": 239,
+            "fp": 0,
+            "fn": 750,
+            "fpr": 0.0,
+            "tpr": 0.0,
+            "fnr": 1.0,
+            "balancedAccuracy": 0.5,
+            "positiveF1": 0.0,
+            "fpr95": [
+              0.0,
+              0.015819
+            ],
+            "tpr95": [
+              0.0,
+              0.005096
+            ]
+          }
+        }
+      },
+      "news": {
+        "human": {
+          "n": 250,
+          "scored": 248,
+          "unscored": 2,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.066561,
+          "meanCharacterCoverage": 0.992,
+          "lengthStatus": {
+            "insufficient_text": 84,
+            "short": 164,
+            "unscored": 2
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 30,
+              "rate": 0.120968,
+              "wilson95": [
+                0.086063,
+                0.167436
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.015253
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 750,
+          "scored": 748,
+          "unscored": 2,
+          "scoreMedian": 0.292025,
+          "scoreMean": 0.287456,
+          "meanCharacterCoverage": 0.997333,
+          "lengthStatus": {
+            "insufficient_text": 164,
+            "normal": 112,
+            "short": 472,
+            "unscored": 2
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 369,
+              "rate": 0.493316,
+              "wilson95": [
+                0.457613,
+                0.529087
+              ]
+            },
+            "0.65": {
+              "flagged": 17,
+              "rate": 0.022727,
+              "wilson95": [
+                0.014237,
+                0.036094
+              ]
+            }
+          }
+        },
+        "auroc": 0.825006,
+        "thresholds": {
+          "0.3": {
+            "tp": 369,
+            "tn": 218,
+            "fp": 30,
+            "fn": 379,
+            "fpr": 0.120968,
+            "tpr": 0.493316,
+            "fnr": 0.506684,
+            "balancedAccuracy": 0.686174,
+            "positiveF1": 0.643418,
+            "fpr95": [
+              0.086063,
+              0.167436
+            ],
+            "tpr95": [
+              0.457613,
+              0.529087
+            ]
+          },
+          "0.65": {
+            "tp": 17,
+            "tn": 248,
+            "fp": 0,
+            "fn": 731,
+            "fpr": 0.0,
+            "tpr": 0.022727,
+            "fnr": 0.977273,
+            "balancedAccuracy": 0.511363,
+            "positiveF1": 0.044444,
+            "fpr95": [
+              0.0,
+              0.015253
+            ],
+            "tpr95": [
+              0.014237,
+              0.036094
+            ]
+          }
+        }
+      },
+      "paper": {
+        "human": {
+          "n": 1000,
+          "scored": 1000,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.090887,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 734,
+            "insufficient_text": 228,
+            "normal": 38
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 92,
+              "rate": 0.092,
+              "wilson95": [
+                0.075614,
+                0.111509
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.003827
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 2999,
+          "scored": 2999,
+          "unscored": 0,
+          "scoreMedian": 0.302324,
+          "scoreMean": 0.312324,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 2420,
+            "normal": 200,
+            "insufficient_text": 379
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 1523,
+              "rate": 0.507836,
+              "wilson95": [
+                0.489945,
+                0.525707
+              ]
+            },
+            "0.65": {
+              "flagged": 156,
+              "rate": 0.052017,
+              "wilson95": [
+                0.044627,
+                0.060554
+              ]
+            }
+          }
+        },
+        "auroc": 0.816421,
+        "thresholds": {
+          "0.3": {
+            "tp": 1523,
+            "tn": 908,
+            "fp": 92,
+            "fn": 1476,
+            "fpr": 0.092,
+            "tpr": 0.507836,
+            "fnr": 0.492164,
+            "balancedAccuracy": 0.707918,
+            "positiveF1": 0.660165,
+            "fpr95": [
+              0.075614,
+              0.111509
+            ],
+            "tpr95": [
+              0.489945,
+              0.525707
+            ]
+          },
+          "0.65": {
+            "tp": 156,
+            "tn": 1000,
+            "fp": 0,
+            "fn": 2843,
+            "fpr": 0.0,
+            "tpr": 0.052017,
+            "fnr": 0.947983,
+            "balancedAccuracy": 0.526008,
+            "positiveF1": 0.098891,
+            "fpr95": [
+              0.0,
+              0.003827
+            ],
+            "tpr95": [
+              0.044627,
+              0.060554
+            ]
+          }
+        }
+      },
+      "question answer": {
+        "human": {
+          "n": 250,
+          "scored": 248,
+          "unscored": 2,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.042102,
+          "meanCharacterCoverage": 0.992,
+          "lengthStatus": {
+            "short": 180,
+            "insufficient_text": 68,
+            "unscored": 2
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 17,
+              "rate": 0.068548,
+              "wilson95": [
+                0.043235,
+                0.107024
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.015253
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 750,
+          "scored": 750,
+          "unscored": 0,
+          "scoreMedian": 0.299906,
+          "scoreMean": 0.295346,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 474,
+            "insufficient_text": 186,
+            "normal": 90
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 375,
+              "rate": 0.5,
+              "wilson95": [
+                0.464307,
+                0.535693
+              ]
+            },
+            "0.65": {
+              "flagged": 36,
+              "rate": 0.048,
+              "wilson95": [
+                0.034871,
+                0.065736
+              ]
+            }
+          }
+        },
+        "auroc": 0.863465,
+        "thresholds": {
+          "0.3": {
+            "tp": 375,
+            "tn": 231,
+            "fp": 17,
+            "fn": 375,
+            "fpr": 0.068548,
+            "tpr": 0.5,
+            "fnr": 0.5,
+            "balancedAccuracy": 0.715726,
+            "positiveF1": 0.656743,
+            "fpr95": [
+              0.043235,
+              0.107024
+            ],
+            "tpr95": [
+              0.464307,
+              0.535693
+            ]
+          },
+          "0.65": {
+            "tp": 36,
+            "tn": 248,
+            "fp": 0,
+            "fn": 714,
+            "fpr": 0.0,
+            "tpr": 0.048,
+            "fnr": 0.952,
+            "balancedAccuracy": 0.524,
+            "positiveF1": 0.091603,
+            "fpr95": [
+              0.0,
+              0.015253
+            ],
+            "tpr95": [
+              0.034871,
+              0.065736
+            ]
+          }
+        }
+      }
+    },
+    "paperCategories": {
+      "abstract": {
+        "human": {
+          "n": 500,
+          "scored": 500,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.071035,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 357,
+            "insufficient_text": 142,
+            "normal": 1
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 37,
+              "rate": 0.074,
+              "wilson95": [
+                0.054161,
+                0.100335
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.007624
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 1500,
+          "scored": 1500,
+          "unscored": 0,
+          "scoreMedian": 0.27237,
+          "scoreMean": 0.286067,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 1206,
+            "insufficient_text": 258,
+            "normal": 36
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 703,
+              "rate": 0.468667,
+              "wilson95": [
+                0.443526,
+                0.493968
+              ]
+            },
+            "0.65": {
+              "flagged": 62,
+              "rate": 0.041333,
+              "wilson95": [
+                0.032376,
+                0.052634
+              ]
+            }
+          }
+        },
+        "auroc": 0.811014,
+        "thresholds": {
+          "0.3": {
+            "tp": 703,
+            "tn": 463,
+            "fp": 37,
+            "fn": 797,
+            "fpr": 0.074,
+            "tpr": 0.468667,
+            "fnr": 0.531333,
+            "balancedAccuracy": 0.697334,
+            "positiveF1": 0.627679,
+            "fpr95": [
+              0.054161,
+              0.100335
+            ],
+            "tpr95": [
+              0.443526,
+              0.493968
+            ]
+          },
+          "0.65": {
+            "tp": 62,
+            "tn": 500,
+            "fp": 0,
+            "fn": 1438,
+            "fpr": 0.0,
+            "tpr": 0.041333,
+            "fnr": 0.958667,
+            "balancedAccuracy": 0.520667,
+            "positiveF1": 0.079385,
+            "fpr95": [
+              0.0,
+              0.007624
+            ],
+            "tpr95": [
+              0.032376,
+              0.052634
+            ]
+          }
+        }
+      },
+      "introduction": {
+        "human": {
+          "n": 500,
+          "scored": 500,
+          "unscored": 0,
+          "scoreMedian": 0.067612,
+          "scoreMean": 0.110739,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 377,
+            "insufficient_text": 86,
+            "normal": 37
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 55,
+              "rate": 0.11,
+              "wilson95": [
+                0.085491,
+                0.140456
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.007624
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 1499,
+          "scored": 1499,
+          "unscored": 0,
+          "scoreMedian": 0.319361,
+          "scoreMean": 0.3386,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 1214,
+            "normal": 164,
+            "insufficient_text": 121
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 820,
+              "rate": 0.547031,
+              "wilson95": [
+                0.521744,
+                0.572078
+              ]
+            },
+            "0.65": {
+              "flagged": 94,
+              "rate": 0.062708,
+              "wilson95": [
+                0.051518,
+                0.076134
+              ]
+            }
+          }
+        },
+        "auroc": 0.830965,
+        "thresholds": {
+          "0.3": {
+            "tp": 820,
+            "tn": 445,
+            "fp": 55,
+            "fn": 679,
+            "fpr": 0.11,
+            "tpr": 0.547031,
+            "fnr": 0.452969,
+            "balancedAccuracy": 0.718516,
+            "positiveF1": 0.690817,
+            "fpr95": [
+              0.085491,
+              0.140456
+            ],
+            "tpr95": [
+              0.521744,
+              0.572078
+            ]
+          },
+          "0.65": {
+            "tp": 94,
+            "tn": 500,
+            "fp": 0,
+            "fn": 1405,
+            "fpr": 0.0,
+            "tpr": 0.062708,
+            "fnr": 0.937292,
+            "balancedAccuracy": 0.531354,
+            "positiveF1": 0.118016,
+            "fpr95": [
+              0.0,
+              0.007624
+            ],
+            "tpr95": [
+              0.051518,
+              0.076134
+            ]
+          }
+        }
+      }
+    },
+    "paperGenerators": {
+      "deepseek-r1": {
+        "human": {
+          "n": 1000,
+          "scored": 1000,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.090887,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 734,
+            "insufficient_text": 228,
+            "normal": 38
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 92,
+              "rate": 0.092,
+              "wilson95": [
+                0.075614,
+                0.111509
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.003827
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 999,
+          "scored": 999,
+          "unscored": 0,
+          "scoreMedian": 0.157916,
+          "scoreMean": 0.181174,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 786,
+            "normal": 124,
+            "insufficient_text": 89
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 217,
+              "rate": 0.217217,
+              "wilson95": [
+                0.192756,
+                0.243845
+              ]
+            },
+            "0.65": {
+              "flagged": 6,
+              "rate": 0.006006,
+              "wilson95": [
+                0.002755,
+                0.013041
+              ]
+            }
+          }
+        },
+        "auroc": 0.678293,
+        "thresholds": {
+          "0.3": {
+            "tp": 217,
+            "tn": 908,
+            "fp": 92,
+            "fn": 782,
+            "fpr": 0.092,
+            "tpr": 0.217217,
+            "fnr": 0.782783,
+            "balancedAccuracy": 0.562609,
+            "positiveF1": 0.331804,
+            "fpr95": [
+              0.075614,
+              0.111509
+            ],
+            "tpr95": [
+              0.192756,
+              0.243845
+            ]
+          },
+          "0.65": {
+            "tp": 6,
+            "tn": 1000,
+            "fp": 0,
+            "fn": 993,
+            "fpr": 0.0,
+            "tpr": 0.006006,
+            "fnr": 0.993994,
+            "balancedAccuracy": 0.503003,
+            "positiveF1": 0.01194,
+            "fpr95": [
+              0.0,
+              0.003827
+            ],
+            "tpr95": [
+              0.002755,
+              0.013041
+            ]
+          }
+        }
+      },
+      "gpt-4o": {
+        "human": {
+          "n": 1000,
+          "scored": 1000,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.090887,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 734,
+            "insufficient_text": 228,
+            "normal": 38
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 92,
+              "rate": 0.092,
+              "wilson95": [
+                0.075614,
+                0.111509
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.003827
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 1000,
+          "scored": 1000,
+          "unscored": 0,
+          "scoreMedian": 0.383425,
+          "scoreMean": 0.393594,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 866,
+            "insufficient_text": 69,
+            "normal": 65
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 668,
+              "rate": 0.668,
+              "wilson95": [
+                0.638218,
+                0.696496
+              ]
+            },
+            "0.65": {
+              "flagged": 82,
+              "rate": 0.082,
+              "wilson95": [
+                0.066552,
+                0.100647
+              ]
+            }
+          }
+        },
+        "auroc": 0.909361,
+        "thresholds": {
+          "0.3": {
+            "tp": 668,
+            "tn": 908,
+            "fp": 92,
+            "fn": 332,
+            "fpr": 0.092,
+            "tpr": 0.668,
+            "fnr": 0.332,
+            "balancedAccuracy": 0.788,
+            "positiveF1": 0.759091,
+            "fpr95": [
+              0.075614,
+              0.111509
+            ],
+            "tpr95": [
+              0.638218,
+              0.696496
+            ]
+          },
+          "0.65": {
+            "tp": 82,
+            "tn": 1000,
+            "fp": 0,
+            "fn": 918,
+            "fpr": 0.0,
+            "tpr": 0.082,
+            "fnr": 0.918,
+            "balancedAccuracy": 0.541,
+            "positiveF1": 0.151571,
+            "fpr95": [
+              0.0,
+              0.003827
+            ],
+            "tpr95": [
+              0.066552,
+              0.100647
+            ]
+          }
+        }
+      },
+      "qwen-2.5": {
+        "human": {
+          "n": 1000,
+          "scored": 1000,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.090887,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 734,
+            "insufficient_text": 228,
+            "normal": 38
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 92,
+              "rate": 0.092,
+              "wilson95": [
+                0.075614,
+                0.111509
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.003827
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 1000,
+          "scored": 1000,
+          "unscored": 0,
+          "scoreMedian": 0.368716,
+          "scoreMean": 0.362075,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "insufficient_text": 221,
+            "short": 768,
+            "normal": 11
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 638,
+              "rate": 0.638,
+              "wilson95": [
+                0.607738,
+                0.667206
+              ]
+            },
+            "0.65": {
+              "flagged": 68,
+              "rate": 0.068,
+              "wilson95": [
+                0.053992,
+                0.085314
+              ]
+            }
+          }
+        },
+        "auroc": 0.86147,
+        "thresholds": {
+          "0.3": {
+            "tp": 638,
+            "tn": 908,
+            "fp": 92,
+            "fn": 362,
+            "fpr": 0.092,
+            "tpr": 0.638,
+            "fnr": 0.362,
+            "balancedAccuracy": 0.773,
+            "positiveF1": 0.737572,
+            "fpr95": [
+              0.075614,
+              0.111509
+            ],
+            "tpr95": [
+              0.607738,
+              0.667206
+            ]
+          },
+          "0.65": {
+            "tp": 68,
+            "tn": 1000,
+            "fp": 0,
+            "fn": 932,
+            "fpr": 0.0,
+            "tpr": 0.068,
+            "fnr": 0.932,
+            "balancedAccuracy": 0.534,
+            "positiveF1": 0.127341,
+            "fpr95": [
+              0.0,
+              0.003827
+            ],
+            "tpr95": [
+              0.053992,
+              0.085314
+            ]
+          }
+        }
+      }
+    },
+    "paperLengthStatus": {
+      "insufficient_text": {
+        "human": {
+          "n": 228,
+          "scored": 228,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.109347,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "insufficient_text": 228
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 37,
+              "rate": 0.162281,
+              "wilson95": [
+                0.120087,
+                0.215666
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.016569
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 379,
+          "scored": 379,
+          "unscored": 0,
+          "scoreMedian": 0.302324,
+          "scoreMean": 0.309388,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "insufficient_text": 379
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 215,
+              "rate": 0.567282,
+              "wilson95": [
+                0.516973,
+                0.616241
+              ]
+            },
+            "0.65": {
+              "flagged": 7,
+              "rate": 0.01847,
+              "wilson95": [
+                0.008975,
+                0.037628
+              ]
+            }
+          }
+        },
+        "auroc": 0.777265,
+        "thresholds": {
+          "0.3": {
+            "tp": 215,
+            "tn": 191,
+            "fp": 37,
+            "fn": 164,
+            "fpr": 0.162281,
+            "tpr": 0.567282,
+            "fnr": 0.432718,
+            "balancedAccuracy": 0.7025,
+            "positiveF1": 0.681458,
+            "fpr95": [
+              0.120087,
+              0.215666
+            ],
+            "tpr95": [
+              0.516973,
+              0.616241
+            ]
+          },
+          "0.65": {
+            "tp": 7,
+            "tn": 228,
+            "fp": 0,
+            "fn": 372,
+            "fpr": 0.0,
+            "tpr": 0.01847,
+            "fnr": 0.98153,
+            "balancedAccuracy": 0.509235,
+            "positiveF1": 0.036269,
+            "fpr95": [
+              0.0,
+              0.016569
+            ],
+            "tpr95": [
+              0.008975,
+              0.037628
+            ]
+          }
+        }
+      },
+      "normal": {
+        "human": {
+          "n": 38,
+          "scored": 38,
+          "unscored": 0,
+          "scoreMedian": 0.060416,
+          "scoreMean": 0.076646,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "normal": 38
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.09181
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.09181
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 200,
+          "scored": 200,
+          "unscored": 0,
+          "scoreMedian": 0.20984,
+          "scoreMean": 0.240196,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "normal": 200
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 67,
+              "rate": 0.335,
+              "wilson95": [
+                0.273241,
+                0.402978
+              ]
+            },
+            "0.65": {
+              "flagged": 2,
+              "rate": 0.01,
+              "wilson95": [
+                0.002747,
+                0.035722
+              ]
+            }
+          }
+        },
+        "auroc": 0.818092,
+        "thresholds": {
+          "0.3": {
+            "tp": 67,
+            "tn": 38,
+            "fp": 0,
+            "fn": 133,
+            "fpr": 0.0,
+            "tpr": 0.335,
+            "fnr": 0.665,
+            "balancedAccuracy": 0.6675,
+            "positiveF1": 0.501873,
+            "fpr95": [
+              0.0,
+              0.09181
+            ],
+            "tpr95": [
+              0.273241,
+              0.402978
+            ]
+          },
+          "0.65": {
+            "tp": 2,
+            "tn": 38,
+            "fp": 0,
+            "fn": 198,
+            "fpr": 0.0,
+            "tpr": 0.01,
+            "fnr": 0.99,
+            "balancedAccuracy": 0.505,
+            "positiveF1": 0.019802,
+            "fpr95": [
+              0.0,
+              0.09181
+            ],
+            "tpr95": [
+              0.002747,
+              0.035722
+            ]
+          }
+        }
+      },
+      "short": {
+        "human": {
+          "n": 734,
+          "scored": 734,
+          "unscored": 0,
+          "scoreMedian": 0.0,
+          "scoreMean": 0.08589,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 734
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 55,
+              "rate": 0.074932,
+              "wilson95": [
+                0.058019,
+                0.09627
+              ]
+            },
+            "0.65": {
+              "flagged": 0,
+              "rate": 0.0,
+              "wilson95": [
+                0.0,
+                0.005206
+              ]
+            }
+          }
+        },
+        "generated": {
+          "n": 2420,
+          "scored": 2420,
+          "unscored": 0,
+          "scoreMedian": 0.302324,
+          "scoreMean": 0.318745,
+          "meanCharacterCoverage": 1.0,
+          "lengthStatus": {
+            "short": 2420
+          },
+          "thresholds": {
+            "0.3": {
+              "flagged": 1241,
+              "rate": 0.51281,
+              "wilson95": [
+                0.492891,
+                0.532688
+              ]
+            },
+            "0.65": {
+              "flagged": 147,
+              "rate": 0.060744,
+              "wilson95": [
+                0.051905,
+                0.070975
+              ]
+            }
+          }
+        },
+        "auroc": 0.829303,
+        "thresholds": {
+          "0.3": {
+            "tp": 1241,
+            "tn": 679,
+            "fp": 55,
+            "fn": 1179,
+            "fpr": 0.074932,
+            "tpr": 0.51281,
+            "fnr": 0.48719,
+            "balancedAccuracy": 0.718939,
+            "positiveF1": 0.667922,
+            "fpr95": [
+              0.058019,
+              0.09627
+            ],
+            "tpr95": [
+              0.492891,
+              0.532688
+            ]
+          },
+          "0.65": {
+            "tp": 147,
+            "tn": 734,
+            "fp": 0,
+            "fn": 2273,
+            "fpr": 0.0,
+            "tpr": 0.060744,
+            "fnr": 0.939256,
+            "balancedAccuracy": 0.530372,
+            "positiveF1": 0.114531,
+            "fpr95": [
+              0.0,
+              0.005206
+            ],
+            "tpr95": [
+              0.051905,
+              0.070975
+            ]
+          }
+        }
+      }
+    }
+  },
+  "nlpcc": {
+    "pureBinary": {
+      "human": {
+        "n": 384,
+        "scored": 379,
+        "unscored": 5,
+        "scoreMedian": 0.0,
+        "scoreMean": 0.025711,
+        "meanCharacterCoverage": 0.986979,
+        "lengthStatus": {
+          "normal": 278,
+          "short": 101,
+          "unscored": 5
+        },
+        "thresholds": {
+          "0.3": {
+            "flagged": 1,
+            "rate": 0.002639,
+            "wilson95": [
+              0.000466,
+              0.014792
+            ]
+          },
+          "0.65": {
+            "flagged": 1,
+            "rate": 0.002639,
+            "wilson95": [
+              0.000466,
+              0.014792
+            ]
+          }
+        }
+      },
+      "generated": {
+        "n": 384,
+        "scored": 384,
+        "unscored": 0,
+        "scoreMedian": 0.207606,
+        "scoreMean": 0.223566,
+        "meanCharacterCoverage": 1.0,
+        "lengthStatus": {
+          "normal": 235,
+          "short": 146,
+          "insufficient_text": 3
+        },
+        "thresholds": {
+          "0.3": {
+            "flagged": 106,
+            "rate": 0.276042,
+            "wilson95": [
+              0.233714,
+              0.322805
+            ]
+          },
+          "0.65": {
+            "flagged": 7,
+            "rate": 0.018229,
+            "wilson95": [
+              0.008858,
+              0.037144
+            ]
+          }
+        }
+      },
+      "auroc": 0.906085,
+      "thresholds": {
+        "0.3": {
+          "tp": 106,
+          "tn": 378,
+          "fp": 1,
+          "fn": 278,
+          "fpr": 0.002639,
+          "tpr": 0.276042,
+          "fnr": 0.723958,
+          "balancedAccuracy": 0.636702,
+          "positiveF1": 0.431772,
+          "fpr95": [
+            0.000466,
+            0.014792
+          ],
+          "tpr95": [
+            0.233714,
+            0.322805
+          ]
+        },
+        "0.65": {
+          "tp": 7,
+          "tn": 378,
+          "fp": 1,
+          "fn": 377,
+          "fpr": 0.002639,
+          "tpr": 0.018229,
+          "fnr": 0.981771,
+          "balancedAccuracy": 0.507795,
+          "positiveF1": 0.035714,
+          "fpr95": [
+            0.000466,
+            0.014792
+          ],
+          "tpr95": [
+            0.008858,
+            0.037144
+          ]
+        }
+      }
+    },
+    "refined": {
+      "n": 384,
+      "scored": 382,
+      "unscored": 2,
+      "scoreMedian": 0.014579,
+      "scoreMean": 0.046114,
+      "meanCharacterCoverage": 0.994792,
+      "lengthStatus": {
+        "normal": 224,
+        "short": 158,
+        "unscored": 2
+      },
+      "thresholds": {
+        "0.3": {
+          "flagged": 6,
+          "rate": 0.015707,
+          "wilson95": [
+            0.007218,
+            0.033839
+          ]
+        },
+        "0.65": {
+          "flagged": 0,
+          "rate": 0.0,
+          "wilson95": [
+            0.0,
+            0.009956
+          ]
+        }
+      }
+    },
+    "allClasses": {
+      "human": {
+        "n": 384,
+        "scored": 379,
+        "unscored": 5,
+        "scoreMedian": 0.0,
+        "scoreMean": 0.025711,
+        "meanCharacterCoverage": 0.986979,
+        "lengthStatus": {
+          "normal": 278,
+          "short": 101,
+          "unscored": 5
+        },
+        "thresholds": {
+          "0.3": {
+            "flagged": 1,
+            "rate": 0.002639,
+            "wilson95": [
+              0.000466,
+              0.014792
+            ]
+          },
+          "0.65": {
+            "flagged": 1,
+            "rate": 0.002639,
+            "wilson95": [
+              0.000466,
+              0.014792
+            ]
+          }
+        }
+      },
+      "generated": {
+        "n": 384,
+        "scored": 384,
+        "unscored": 0,
+        "scoreMedian": 0.207606,
+        "scoreMean": 0.223566,
+        "meanCharacterCoverage": 1.0,
+        "lengthStatus": {
+          "normal": 235,
+          "short": 146,
+          "insufficient_text": 3
+        },
+        "thresholds": {
+          "0.3": {
+            "flagged": 106,
+            "rate": 0.276042,
+            "wilson95": [
+              0.233714,
+              0.322805
+            ]
+          },
+          "0.65": {
+            "flagged": 7,
+            "rate": 0.018229,
+            "wilson95": [
+              0.008858,
+              0.037144
+            ]
+          }
+        }
+      },
+      "refined": {
+        "n": 384,
+        "scored": 382,
+        "unscored": 2,
+        "scoreMedian": 0.014579,
+        "scoreMean": 0.046114,
+        "meanCharacterCoverage": 0.994792,
+        "lengthStatus": {
+          "normal": 224,
+          "short": 158,
+          "unscored": 2
+        },
+        "thresholds": {
+          "0.3": {
+            "flagged": 6,
+            "rate": 0.015707,
+            "wilson95": [
+              0.007218,
+              0.033839
+            ]
+          },
+          "0.65": {
+            "flagged": 0,
+            "rate": 0.0,
+            "wilson95": [
+              0.0,
+              0.009956
+            ]
+          }
+        }
+      }
+    }
+  },
+  "limitations": [
+    "Source labels, not verified individual author identities. No external platform scores.",
+    "No edits or model training. No threshold calibration. AUC uses scorable texts; no-score reported separately.",
+    "C-ReD sampling by fixed IDs, not representative of real-world prevalence. Repeated and related prompts reduce effective independence.",
+    "Wilson intervals are descriptive row-level intervals; correlated source groups may widen real uncertainty.",
+    "No claim of complete disjointness from all prior public corpora or generalizability to full student theses."
+  ]
+}

@@ -30,3 +30,5 @@ __pycache__/
 !examples/合成演示报告.html
 !docs/报告预览.png
 !docs/paperpass-before-after.png
+# Only this checked aggregate benchmark receipt; raw datasets and per-text results stay ignored.
+!benchmarks/rc3-results.json
