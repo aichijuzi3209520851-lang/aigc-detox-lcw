@@ -1,13 +1,16 @@
 @echo off
 setlocal DisableDelayedExpansion
+set "LCW_PYTHON=python"
+if exist "%~dp0.venv\Scripts\python.exe" set "LCW_PYTHON=%~dp0.venv\Scripts\python.exe"
 if "%~1"=="" (
-    python -B "%~dp0scripts\aigc_detox_lcw_scan.py" detect --out-dir "%~dp0report"
+    "%LCW_PYTHON%" -B "%~dp0scripts\aigc_detox_lcw_scan.py" detect --out-dir "%~dp0report"
 ) else (
-    python -B "%~dp0scripts\aigc_detox_lcw_scan.py" detect "%~f1" --out-dir "%~dp0report"
+    "%LCW_PYTHON%" -B "%~dp0scripts\aigc_detox_lcw_scan.py" detect "%~f1" --out-dir "%~dp0report"
 )
-if errorlevel 1 (
+set "LCW_EXIT=%ERRORLEVEL%"
+if not "%LCW_EXIT%"=="0" (
     pause
-    exit /b 1
+    exit /b %LCW_EXIT%
 )
 echo.
 echo Finished. If you selected a file, open the generated HTML or PDF in the report folder.

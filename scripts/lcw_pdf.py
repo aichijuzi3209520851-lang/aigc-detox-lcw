@@ -259,7 +259,7 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
             (percent(summary["flaggedRatio"]), "中高风险占比", amber, soft_amber),
             (percent(summary["remainingRatio"]), "低风险占比", green, soft_green),
             (str(summary["flaggedChars"]), "中高风险字符", red, soft_red),
-            (str(summary["totalChars"]), "正文字符数", blue_dark, soft_blue),
+            (str(summary["totalChars"]), "纳入正文字符", blue_dark, soft_blue),
         ]
         value_cells = []
         label_cells = []
@@ -308,6 +308,9 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         paragraph("请自行阅读全文 · 核对事实 · 自主修改", section_style),
         paragraph(use_notice, note_style),
         paragraph(privacy_notice, note_style),
+        paragraph(f"检测覆盖：{summary['coverage']['analyzedChars']:,}/{summary['coverage']['extractedChars']:,} 字符；"
+                  f"未纳入 {summary['coverage']['excludedChars']:,}（表格 {summary['coverage']['excludedTableChars']:,}）。"
+                  "未检测不等于低风险。页眉页脚、批注、脚注和图片文字不计；参考文献及其后默认排除。", note_style),
         Spacer(1, 6 * mm),
         section_title(f"片段分布图（{summary['fragmentCount']} 段）"),
         Spacer(1, 3 * mm),

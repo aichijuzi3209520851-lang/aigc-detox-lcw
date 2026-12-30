@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import difflib
 import hashlib
 import html
 import json
@@ -35,7 +36,7 @@ def verified_report(path, folder, expected_sha, state, key):
     result = detect(path, folder)
     state[key] = {k: result[k] for k in (
         "htmlPath", "pdfPath", "summaryPath", "pdfError", "sourceSha256",
-        "styleScore", "flaggedRatio", "totalChars", "fragmentCount")}
+        "styleScore", "flaggedRatio", "totalChars", "fragmentCount", "coverage")}
     if result["sourceSha256"] != expected_sha or sha(path) != expected_sha:
         raise ValueError("检测时文稿发生变化，不能将报告用于本次复检")
     for k in ("htmlPath", "pdfPath", "summaryPath"):
@@ -55,7 +56,32 @@ def compare_documents(before, after, protect):
         "note": "本地提示分不是 AI 率；事实护栏不证明事实真伪，需作者通读并核实。"}
 
 
-def comparison_html(folder, before, after, diff):
+def changed_paragraphs_html(before_lines, after_lines, alignment):
+    """Local-only readable change list, with all content escaped and no raw text in JSON."""
+    blocks = []
+    for row in alignment:
+        i, j = row["beforeId"], row["afterId"]
+        old = before_lines[i-1] if i else ""
+        new = after_lines[j-1] if j else ""
+        if old == new:
+            continue
+        a, b = [], []
+        # Bound the cost of character-level diffs on pathological very long
+        # paragraphs; still display their complete text in both columns.
+        if max(len(old), len(new)) > 4000:
+            a.append("<del>"+html.escape(old)+"</del>")
+            b.append("<ins>"+html.escape(new)+"</ins>")
+        else:
+            for op,x,y,u,v in difflib.SequenceMatcher(None,old,new,autojunk=True).get_opcodes():
+                s,t=html.escape(old[x:y]),html.escape(new[u:v])
+                a.append(s if op=="equal" else "<del>"+s+"</del>" if s else "")
+                b.append(t if op=="equal" else "<ins>"+t+"</ins>" if t else "")
+        head=f"正文段 {i if i else '新增'} → {j if j else '删除'}"
+        blocks.append(f'<details class="change"><summary>{head}</summary><div class="pair"><div><b>改前</b><p>{"".join(a) or "（无）"}</p></div><div><b>改后</b><p>{"".join(b) or "（无）"}</p></div></div></details>')
+    return f'<h2>实际正文修改（{len(blocks)} 组）</h2><p>按非空正文段顺序近似对齐；展开查看删改和新增文字。表格默认不在此逐段对照范围内，但仍参与事实核对。</p>' + ("".join(blocks) or "<p>未发现提取正文文字变化。</p>")
+
+
+def comparison_html(folder, before, after, diff, before_lines=(), after_lines=()):
     esc = html.escape
     def href(report, name):
         return esc(Path(report[name]).relative_to(folder).as_posix(), quote=True)
@@ -65,7 +91,8 @@ def comparison_html(folder, before, after, diff):
         metric("本地风格提示分 / 100", "styleScore", lambda x: f"{100*x:.1f}"),
         metric("中高提示字符占比", "flaggedRatio", lambda x: f"{100*x:.1f}%"),
         metric("纳入正文字符", "totalChars", str),
-        metric("片段数", "fragmentCount", str)))
+        metric("片段数", "fragmentCount", str),
+        f'<tr><th>检测覆盖率（已提取字符）</th><td>{before["coverage"]["coverageRatio"]:.1%}</td><td>{after["coverage"]["coverageRatio"]:.1%}</td></tr>'))
     problems = "".join("<li>"+esc(p)+"</li>" for p in diff["problems"]) or "<li>当前护栏未提示需额外核对的变化。</li>"
     def show(items):
         return "、".join(esc(str(item)) for item in items) or "无"
@@ -81,21 +108,30 @@ def comparison_html(folder, before, after, diff):
     semantic_table = ("<h2>表达含义复核线索</h2><p>下表是词语出现次数变化，不是语义错误的证明。</p>"
                       "<table><thead><tr><th>正文段号（改前 → 改后）</th><th>线索</th><th>次数</th></tr></thead>"
                       "<tbody>" + semantic_rows + "</tbody></table>") if semantic_rows else ""
+    changes=changed_paragraphs_html(before_lines,after_lines,diff["alignment"]) if before_lines or after_lines else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
 <title>橘子中文写作自检 · 前后对比</title><style>
 body{{font:16px/1.7 'Microsoft YaHei',sans-serif;color:#182439;background:#f4f7fc;margin:0}}
 main{{max-width:920px;margin:36px auto;padding:30px;background:white;border:1px solid #d9e2f0}}
 h1{{color:#194aca}} table{{border-collapse:collapse;width:100%}} th,td{{text-align:left;border:1px solid #d9e2f0;padding:12px}}
 thead{{background:#edf2ff}} td{{overflow-wrap:anywhere}} a{{color:#194aca}} .note{{background:#f3f6fd;padding:16px}}
+.change{{border:1px solid #d9e2f0;margin:10px 0;padding:12px;border-radius:6px}} summary{{cursor:pointer;color:#194aca;font-weight:bold}}
+.pair{{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:10px 0}} .pair div{{min-width:0;background:#f7f9fc;padding:12px}} .pair p{{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0}}
+del{{background:#ffdfdf;color:#8c2424}} ins{{background:#d8f3e0;color:#17582e;text-decoration:none}}
+@media(max-width:640px){{main{{margin:6px;padding:14px}}.pair{{grid-template-columns:1fr}}}}
 </style><main><h1>橘子中文写作自检 · 前后对比</h1>
 <p class="note">本地规则提示不是 AI 写作率、身份鉴定或任何平台的检测结论。分数变化不是通过标准；请自行阅读全文、核对事实。</p>
 <table><thead><tr><th>指标</th><th>改前</th><th>改后</th></tr></thead><tbody>{metrics}</tbody></table>
+<p>覆盖范围以各报告为准，未纳入的文字不等于低风险；覆盖变化时不能只比较分数。</p>
 <p>改前：<a href="{href(before, "htmlPath")}">逐段 HTML 报告</a> · <a href="{href(before, "pdfPath")}">PDF 报告</a></p>
 <p>改后：<a href="{href(after, "htmlPath")}">逐段 HTML 报告</a> · <a href="{href(after, "pdfPath")}">PDF 报告</a></p>
 <h2>事实及内容复核：{esc(diff["verdict"])}</h2><ul>{problems}</ul>
 <p>以下为规则识别到的文本差异；可能受格式、重复次数或语境影响，不代表事实一定错误。</p>
 <table><thead><tr><th>保护内容</th><th>改后缺少</th><th>改后新增</th></tr></thead><tbody>{fact_rows}</tbody></table>
 <p>可能跨段移动的保护内容：{moved}</p>{semantic_table}
+{changes}
 <p>详细数据见 <a href="前后对比.json">前后对比.json</a>。报告可能含私人内容，请仅保存在本机。</p></main></html>"""
 
 
@@ -104,13 +140,15 @@ def finish_pair(before, after, folder, state, before_result, before_hash, after_
     after_result = verified_report(after, folder / "改后报告", after_hash, state, "afterReport")
     state["stage"] = "前后对比"
     diff = compare_documents(before, after, protect)
+    old_lines, _ = snapshot(before)
+    new_lines, _ = snapshot(after)
     if sha(before) != before_hash or sha(after) != after_hash:
         raise ValueError("文稿在前后对比期间发生变化，请重新检测")
     json_path = folder / "前后对比.json"
     html_path = folder / "前后对比.html"
     write_json(json_path, diff)
     with html_path.open("x", encoding="utf-8", newline="\n") as f:
-        f.write(comparison_html(folder, before_result, after_result, diff))
+        f.write(comparison_html(folder, before_result, after_result, diff, old_lines, new_lines))
     state.update(comparisonHtml=str(html_path), comparisonJson=str(json_path),
                  verdict=diff["verdict"], problems=diff["problems"],
                  stage="全部报告与对比已生成", workflowStatus="COMPLETE")

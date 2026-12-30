@@ -212,6 +212,70 @@ def is_plain_run(run: Any, paragraph: Any) -> bool:
     return run.getparent() is paragraph
 
 
+def structure_conflict(paragraph, units, start, end, replacement_text):
+    """Guard Word-managed data, revisions and formatted references, not ordinary prose."""
+    protected = set()
+    unit_indices = {}
+    for i, (_, element, _) in enumerate(units):
+        unit_indices.setdefault(element, []).append(i)
+    field_depth = 0
+    # Complex Word fields can begin in one paragraph and end in another (TOC,
+    # REF, etc.). Determine depth at the selected paragraph's start.
+    for prior in paragraph.getroottree().getroot().iter(w_tag("p"), w_tag("fldChar")):
+        if prior is paragraph:
+            break
+        if prior.tag == w_tag("fldChar"):
+            mode = prior.get(w_tag("fldCharType"))
+            field_depth = field_depth + 1 if mode == "begin" else max(0, field_depth - 1) if mode == "end" else field_depth
+    offset = 0
+    anchors = set()
+    protected_wrappers = {w_tag(k) for k in ("hyperlink", "fldSimple", "ins", "del", "moveFrom", "moveTo", "sdt")}
+    ordinary = {w_tag(k) for k in ("rPr", "t", "tab", "br", "cr", "noBreakHyphen")}
+    anchor_tags = {w_tag(k) for k in ("fldChar", "instrText", "bookmarkStart", "bookmarkEnd",
+                   "commentRangeStart", "commentRangeEnd", "footnoteReference", "endnoteReference",
+                   "commentReference", "drawing", "object", "pict")}
+    for element in paragraph.iter():
+        if element is paragraph:
+            continue
+        # Do not inspect a nested text-box paragraph as part of the host text.
+        parent = element.getparent()
+        while parent is not None and parent.tag != w_tag("p"):
+            parent = parent.getparent()
+        if parent is not paragraph:
+            continue
+        if element.tag == w_tag("fldChar"):
+            mode = element.get(w_tag("fldCharType"))
+            if mode == "begin":
+                field_depth += 1
+            elif mode == "end":
+                field_depth = max(0, field_depth - 1)
+        if element.tag in anchor_tags or element.tag.endswith(("}oMath", "}oMathPara")):
+            anchors.add(offset)
+        if element not in unit_indices:
+            continue
+        run = run_of(element)
+        special = run is None or not is_plain_run(run, paragraph) or any(
+            child.tag not in ordinary for child in run)
+        if field_depth or special or any(a.tag in protected_wrappers for a in element.iterancestors()):
+            protected.update(unit_indices[element])
+        offset += len(unit_indices[element])
+    original = units_text(units[start:end])
+    edits = coalesce_opcodes(difflib.SequenceMatcher(None, original, replacement_text, autojunk=False).get_opcodes())
+    for kind, a, b, _, _ in edits:
+        if kind == "equal":
+            continue
+        left, right = start+a, start+b
+        if any(i in protected for i in range(left,right)) or any(left < pos < right for pos in anchors):
+            return True
+        if kind == "insert":
+            prev = run_of(units[left-1][1]) if a > 0 else None
+            next_ = run_of(units[left][1]) if a < end-start else None
+            prefer_prev = prev is not None and (next_ is None or is_plain_run(prev, paragraph) or not is_plain_run(next_, paragraph))
+            if left in anchors or (left-1 if prefer_prev else left) in protected:
+                return True
+    return False
+
+
 def coalesce_opcodes(opcodes: list[tuple[str, int, int, int, int]]) -> list[tuple[str, int, int, int, int]]:
     """Fold tiny unchanged stretches (a lone 的 or ，) between two edits into one edit, so the
     result reads as phrase-level changes instead of character confetti in Word's revision view."""
@@ -325,9 +389,30 @@ def apply_to_paragraph(
         return False
     start, end = span
 
+    if structure_conflict(paragraph, units, start, end, replacement_text):
+        return False
     created: list[Any] = []
     affected = []
-    for index in range(start, end):
+    # Split only runs used by an actual edit. Unchanged fields, hyperlinks,
+    # drawings, bookmarks and existing revision nodes remain untouched.
+    original = units_text(units[start:end])
+    edits = coalesce_opcodes(difflib.SequenceMatcher(None, original, replacement_text, autojunk=False).get_opcodes())
+    touched = set()
+    for kind, a, b, _, _ in edits:
+        if kind == "equal":
+            continue
+        touched.update(range(start+a,start+b))
+        if kind == "insert":
+            if a > 0:
+                prev = run_of(units[start+a-1][1])
+                next_ = run_of(units[start+a][1]) if a < end-start else None
+                if next_ is None or is_plain_run(prev, paragraph) or not is_plain_run(next_, paragraph):
+                    touched.add(start+a-1)
+                else:
+                    touched.add(start+a)
+            else:
+                touched.add(start+a)
+    for index in sorted(touched):
         run = run_of(units[index][1])
         if run is not None and all(run is not seen for seen in affected):
             affected.append(run)
@@ -346,9 +431,8 @@ def apply_to_paragraph(
         wrapper.append(run)
         return wrapper
 
-    matcher = difflib.SequenceMatcher(None, original, replacement_text, autojunk=False)
     # Apply from the end so the runs before each edit are still untouched when it is applied.
-    for kind, i1, i2, j1, j2 in reversed(coalesce_opcodes(matcher.get_opcodes())):
+    for kind, i1, i2, j1, j2 in reversed(edits):
         if kind == "equal":
             continue
         new_text = replacement_text[j1:j2]
@@ -420,6 +504,9 @@ def preview_plan(doc, replacements):
                 issues.append("ambiguous_within_paragraph")
             # Validate actual matched text as well as the approved plan text.
             units=paragraph_units(all_paragraphs(doc)[chosen["paragraphIndex"]])
+            paragraph=all_paragraphs(doc)[chosen["paragraphIndex"]]
+            if structure_conflict(paragraph,units,chosen["start"],chosen["end"],item.replacementText):
+                issues.append("protected_word_structure")
             actual=units_text(units[chosen["start"]:chosen["end"]])
             check=Replacement(actual,item.replacementText,protectTerms=item.protectTerms)
             issues.extend(k for k in replacement_check(check) if k not in issues)
@@ -480,7 +567,7 @@ def apply_replacements(source: Path,plan: Path,output: Path,*,confirmed=False,
         if replacement_check(Replacement(text,expected,protectTerms=item.protectTerms)):
             raise ValueError("更新后段落中的保护内容会改变；未写出副本")
         if not apply_to_paragraph(paragraph,item.sourceText,item.replacementText,revisions):
-            raise ValueError("修改失败；未写出副本")
+            raise ValueError("修改涉及 Word 域、链接、引用标记等结构或无法精确应用；未写出副本")
         if units_text(paragraph_units(paragraph))!=expected:
             raise ValueError("修改后的可见原文与确认计划不符；未写出副本")
     output.parent.mkdir(parents=True,exist_ok=True)

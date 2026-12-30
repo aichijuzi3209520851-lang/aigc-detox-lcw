@@ -201,6 +201,10 @@ def verdict_of(report):
         issues.append("否定、方向、确定性或条件等表达线索有变化，请逐段核实含义")
     if any(row["beforeId"] is not None and row["afterId"] is None for row in report["alignment"]):
         issues.append("原文段落减少，请核对是否遗漏信息")
+    if any(row["beforeId"] is None and row["afterId"] is not None for row in report["alignment"]):
+        issues.append("新增正文段落，请核对其内容来源")
+    if any(issue != "新增高风险段" for row in report["alignment"] for issue in row["issues"]):
+        issues.append("正文范围或表达节奏出现变化，请结合上下文复核")
     # Style values and differences are observations, never the approval criterion.
     return ("FACT_CHANGE" if lost else "CHECK" if issues else "REVIEW"),issues
 
