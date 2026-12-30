@@ -38,3 +38,7 @@ python -B scripts/aigc_detox_lcw_scan.py detect "输入文件.docx"
 用户未授权具体改动时停止在建议阶段。没有执行、没有结果文件就不能宣称已处理。禁止代写学术成果、伪造依据、假报平台分数或针对检测反复改写。
 
 [报告阅读指南](docs/report_format.md) · [编辑指南](docs/editing.md) · [安装](INSTALL.md) · [项目](README.md)
+
+## 证据范围（rc5）
+
+读取摘要中的 `evidenceScope` 与前后对比中的 `comparisonScope`。如显示范围有限，应先告知作者具体原因，不把低分、短文或覆盖范围变化解释成来源判断或修改成功。`authorshipInference` 为 false；始终由作者核对事实、原文和最终稿。

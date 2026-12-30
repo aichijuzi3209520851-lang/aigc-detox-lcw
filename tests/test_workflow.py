@@ -42,11 +42,16 @@ def check_complete(result, before, after):
         assert Path(part["pdfPath"]).read_bytes().startswith(b"%PDF")
         summary = json.loads(Path(part["summaryPath"]).read_text("utf-8"))
         assert len(summary["segments"]) == part["fragmentCount"]
+        assert summary["evidenceScope"] == part["evidenceScope"]
+        assert part["evidenceScope"]["authorshipInference"] is False
     page = Path(result["comparisonHtml"]).read_text("utf-8")
     assert "改前报告/" in page and "改后报告/" in page
     assert "本地风格提示分" in page
     diff = json.loads(Path(result["comparisonJson"]).read_text("utf-8"))
     assert diff["verdict"] == result["verdict"]
+    assert diff["comparisonScope"] == result["comparisonScope"]
+    assert not diff["comparisonScope"]["authorshipInference"]
+    assert "对比范围有限" in page
 
 
 @pytest.mark.parametrize("track", [False, True])

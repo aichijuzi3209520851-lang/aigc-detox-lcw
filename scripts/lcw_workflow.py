@@ -36,7 +36,7 @@ def verified_report(path, folder, expected_sha, state, key):
     result = detect(path, folder)
     state[key] = {k: result[k] for k in (
         "htmlPath", "pdfPath", "summaryPath", "pdfError", "sourceSha256",
-        "styleScore", "flaggedRatio", "totalChars", "fragmentCount", "coverage")}
+        "styleScore", "flaggedRatio", "totalChars", "fragmentCount", "coverage", "evidenceScope")}
     if result["sourceSha256"] != expected_sha or sha(path) != expected_sha:
         raise ValueError("检测时文稿发生变化，不能将报告用于本次复检")
     for k in ("htmlPath", "pdfPath", "summaryPath"):
@@ -81,18 +81,39 @@ def changed_paragraphs_html(before_lines, after_lines, alignment):
     return f'<h2>实际正文修改（{len(blocks)} 组）</h2><p>按非空正文段顺序近似对齐；展开查看删改和新增文字。表格默认不在此逐段对照范围内，但仍参与事实核对。</p>' + ("".join(blocks) or "<p>未发现提取正文文字变化。</p>")
 
 
+def comparison_scope(before, after):
+    """Warn when the analyzed ranges differ; a score change is not a quality verdict."""
+    warnings = []
+    for name, report in (("改前", before), ("改后", after)):
+        scope = report.get("evidenceScope")
+        if scope is None:
+            warnings.append(name + "未提供证据范围，需核对报告版本")
+        elif scope["status"] == "limited":
+            warnings.extend(name + "：" + reason for reason in scope["reasons"])
+    a,b = before["coverage"].get("coverageRatio"), after["coverage"].get("coverageRatio")
+    if a is None or b is None or abs(a-b) >= 0.10 - 1e-12:
+        warnings.append("改前与改后检测覆盖率差异达到 10 个百分点或覆盖率未知，不宜直接比较提示分")
+    return {"status": "limited_comparison" if warnings else "style_review_only",
+            "warnings": warnings, "authorshipInference": False}
+
+
 def comparison_html(folder, before, after, diff, before_lines=(), after_lines=()):
     esc = html.escape
     def href(report, name):
         return esc(Path(report[name]).relative_to(folder).as_posix(), quote=True)
     def metric(name, field, fmt):
         return "<tr><th>" + name + "</th><td>" + fmt(before[field]) + "</td><td>" + fmt(after[field]) + "</td></tr>"
+    def coverage_text(report):
+        value = report["coverage"].get("coverageRatio")
+        return "未知" if value is None else f"{value:.1%}"
     metrics = "".join((
         metric("本地风格提示分 / 100", "styleScore", lambda x: f"{100*x:.1f}"),
         metric("中高提示字符占比", "flaggedRatio", lambda x: f"{100*x:.1f}%"),
         metric("纳入正文字符", "totalChars", str),
         metric("片段数", "fragmentCount", str),
-        f'<tr><th>检测覆盖率（已提取字符）</th><td>{before["coverage"]["coverageRatio"]:.1%}</td><td>{after["coverage"]["coverageRatio"]:.1%}</td></tr>'))
+        f'<tr><th>检测覆盖率（已提取字符）</th><td>{coverage_text(before)}</td><td>{coverage_text(after)}</td></tr>'))
+    review_scope = comparison_scope(before, after)
+    scope_warning = "".join("<li>"+esc(p)+"</li>" for p in review_scope["warnings"])
     problems = "".join("<li>"+esc(p)+"</li>" for p in diff["problems"]) or "<li>当前护栏未提示需额外核对的变化。</li>"
     def show(items):
         return "、".join(esc(str(item)) for item in items) or "无"
@@ -123,6 +144,7 @@ del{{background:#ffdfdf;color:#8c2424}} ins{{background:#d8f3e0;color:#17582e;te
 @media(max-width:640px){{main{{margin:6px;padding:14px}}.pair{{grid-template-columns:1fr}}}}
 </style><main><h1>橘子中文写作自检 · 前后对比</h1>
 <p class="note">本地规则提示不是 AI 写作率、身份鉴定或任何平台的检测结论。分数变化不是通过标准；请自行阅读全文、核对事实。</p>
+{"<p><b>对比范围有限</b></p><ul>"+scope_warning+"</ul>" if scope_warning else ""}
 <table><thead><tr><th>指标</th><th>改前</th><th>改后</th></tr></thead><tbody>{metrics}</tbody></table>
 <p>覆盖范围以各报告为准，未纳入的文字不等于低提示；低分不证明人工写作，高分不证明 AI 写作。覆盖变化时不能只比较分数。</p>
 <p>改前：<a href="{href(before, "htmlPath")}">逐段 HTML 报告</a> · <a href="{href(before, "pdfPath")}">PDF 报告</a></p>
@@ -140,6 +162,7 @@ def finish_pair(before, after, folder, state, before_result, before_hash, after_
     after_result = verified_report(after, folder / "改后报告", after_hash, state, "afterReport")
     state["stage"] = "前后对比"
     diff = compare_documents(before, after, protect)
+    diff["comparisonScope"] = comparison_scope(before_result, after_result)
     old_lines, _ = snapshot(before)
     new_lines, _ = snapshot(after)
     if sha(before) != before_hash or sha(after) != after_hash:
@@ -150,7 +173,7 @@ def finish_pair(before, after, folder, state, before_result, before_hash, after_
     with html_path.open("x", encoding="utf-8", newline="\n") as f:
         f.write(comparison_html(folder, before_result, after_result, diff, old_lines, new_lines))
     state.update(comparisonHtml=str(html_path), comparisonJson=str(json_path),
-                 verdict=diff["verdict"], problems=diff["problems"],
+                 verdict=diff["verdict"], problems=diff["problems"], comparisonScope=diff["comparisonScope"],
                  stage="全部报告与对比已生成", workflowStatus="COMPLETE")
 
 

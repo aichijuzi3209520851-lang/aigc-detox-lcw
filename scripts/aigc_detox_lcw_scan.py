@@ -54,7 +54,7 @@ REPORT_NOTICE = ("风格提示不是来源判断：低分不证明人工写作�
                  "请阅读全文、核实事实、自主判断与修改；本次检测不改原稿，不自动代写。")
 REPORT_PRIVACY = ("默认检测不上传、不向维护者发数据、无遥测。报告含原文，请妥善保存；"
                   "第三方 Agent、浏览器、同步盘的行为不受本工具控制。")
-VERSION = "1.0.0-public-rc4"
+VERSION = "1.0.0-public-rc5"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -930,6 +930,8 @@ def local_html(scan: dict, rows: list[dict], summary: dict) -> str:
     esc = html.escape
     title = esc(scan["documentTitle"])
     info = summary["languageInfo"]
+    evidence_scope_info = summary["evidenceScope"]
+    scope_reasons = "；".join(evidence_scope_info["reasons"])
     labels = {"low": "低", "medium": "中", "high": "高"}
     bars, cards = [], []
     for row in rows:
@@ -986,7 +988,7 @@ button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px
 @media print{{main{{width:100%;margin:0}}article,article[hidden]{{display:block;break-inside:avoid}}button{{display:none}}body{{background:white}}}}
 </style><main><aside>橘子中文写作自检　·　规则提示 · 离线检测　·　{esc(scan["createdAt"][:10])}</aside>
 <h1>{title}</h1><aside>{summary["totalChars"]:,} 个正文字符　·　{summary["paragraphCount"]} 个正文段落　·　{summary["fragmentCount"]} 个片段</aside>
-<section class="panel"><div class="metrics"><div>纳入正文风格提示分<strong>{summary["styleScore"]*100:.1f} / 100</strong></div>
+<section class="panel"><div><b>{esc(evidence_scope_info["label"])}</b></div><small>{esc(scope_reasons)}</small><div class="metrics"><div>纳入正文风格提示分（仅参考）<strong>{summary["styleScore"]*100:.1f} / 100</strong></div>
 <div>高提示字符占比<strong>{percent(counts["high"]/summary["totalChars"])}</strong></div>
 <div>中提示字符占比<strong>{percent(counts["medium"]/summary["totalChars"])}</strong></div>
 <div>低提示字符占比<strong>{percent(summary["remainingRatio"])}</strong></div></div>
@@ -1043,6 +1045,25 @@ def ensure_local_path(path: Path) -> Path:
     return absolute
 
 
+def evidence_scope(language: dict, coverage: dict) -> dict:
+    """Describe review scope, never estimate authorship or classifier confidence."""
+    reasons = []
+    if language["lengthStatus"] == "insufficient_text":
+        reasons.append("正文过短，仅适合局部逐段检查")
+    elif language["lengthStatus"] == "short":
+        reasons.append("正文较短，分值容易波动")
+    if language["language"] != "zh":
+        reasons.append("含较多其他语言，本工具主要面向中文学术写作")
+    ratio = coverage.get("coverageRatio")
+    if ratio is None:
+        reasons.append("无法核实提取文字覆盖率")
+    elif ratio < 0.5:
+        reasons.append("已纳入不足一半提取文字，不能代表全文")
+    return {"status": "limited" if reasons else "style_review_only",
+            "label": "证据范围有限，仅供局部复核" if reasons else "仅供写作风格复核",
+            "reasons": reasons, "authorshipInference": False}
+
+
 def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
     chunks = scan["chunks"]
     total = sum(c["charCount"] for c in chunks)
@@ -1075,6 +1096,7 @@ def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
     flagged=counts["medium"]+counts["high"]
     return rows,{"schemaVersion":1,"version":VERSION,"method":"local-rules","scoreSource":"local-style-rules",
                  "assessmentScope":"writing-style-only",
+                 "evidenceScope":evidence_scope(scan["languageInfo"],scan["coverage"]),
                  "interpretation":"低分不证明人工写作，高分不证明 AI 写作；分数不能换算为来源概率。",
                  "sourceSha256":scan["sourceSha256"],"styleScore":round(score/total,6),
                  "riskChars":counts,"flaggedRatio":flagged/total,"remainingRatio":counts["low"]/total,
@@ -1145,7 +1167,7 @@ def main(argv=None):
                 window.destroy()
             if not args.document:return 0
         result=detect(Path(args.document),Path(args.out_dir),args.include_tables)
-        print(json.dumps({k:result[k] for k in ("styleScore","totalChars","fragmentCount","htmlPath","pdfPath","pdfError","summaryPath")},ensure_ascii=False,indent=2))
+        print(json.dumps({k:result[k] for k in ("styleScore","evidenceScope","totalChars","fragmentCount","htmlPath","pdfPath","pdfError","summaryPath")},ensure_ascii=False,indent=2))
         if result["pdfError"] or not result["pdfPath"]:
             print("报告仅部分生成：HTML 和摘要保留，请按 PDF 错误提示修复后重新检测。", file=sys.stderr)
             return 2
