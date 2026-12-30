@@ -75,6 +75,12 @@ def comparison_html(folder, before, after, diff):
         for key, label in (("Numbers", "数字"), ("Quantities", "数值与单位"),
                            ("Citations", "引用"), ("Models", "模型及保护词")))
     moved = show(diff["facts"]["movedFacts"])
+    semantic_rows = "".join(f"<tr><td>{row['beforeId']} → {row['afterId']}</td>"
+                            f"<td>{esc(w['category'])}</td><td>{w['before']} → {w['after']}</td></tr>"
+                            for row in diff["alignment"] for w in row.get("semanticWarnings", []))
+    semantic_table = ("<h2>表达含义复核线索</h2><p>下表是词语出现次数变化，不是语义错误的证明。</p>"
+                      "<table><thead><tr><th>正文段号（改前 → 改后）</th><th>线索</th><th>次数</th></tr></thead>"
+                      "<tbody>" + semantic_rows + "</tbody></table>") if semantic_rows else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <title>橘子中文写作自检 · 前后对比</title><style>
 body{{font:16px/1.7 'Microsoft YaHei',sans-serif;color:#182439;background:#f4f7fc;margin:0}}
@@ -89,7 +95,7 @@ thead{{background:#edf2ff}} td{{overflow-wrap:anywhere}} a{{color:#194aca}} .not
 <h2>事实及内容复核：{esc(diff["verdict"])}</h2><ul>{problems}</ul>
 <p>以下为规则识别到的文本差异；可能受格式、重复次数或语境影响，不代表事实一定错误。</p>
 <table><thead><tr><th>保护内容</th><th>改后缺少</th><th>改后新增</th></tr></thead><tbody>{fact_rows}</tbody></table>
-<p>可能跨段移动的保护内容：{moved}</p>
+<p>可能跨段移动的保护内容：{moved}</p>{semantic_table}
 <p>详细数据见 <a href="前后对比.json">前后对比.json</a>。报告可能含私人内容，请仅保存在本机。</p></main></html>"""
 
 

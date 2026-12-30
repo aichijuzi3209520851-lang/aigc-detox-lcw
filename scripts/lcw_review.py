@@ -30,6 +30,7 @@ from aigc_detox_lcw_scan import (  # noqa: E402
 from lcw_io import require_distinct_output
 from lcw_facts import CITATION_RE, difference, facts
 from lcw_scoring import CONFIG, normalize_style, score_chunks
+from lcw_strategy import semantic_warnings
 
 
 def snapshot(path: Path) -> tuple[list[str], list[str]]:
@@ -145,6 +146,7 @@ def compare(before, after, protect=(), *, all_before=None, all_after=None):
                 "after": w,
                 "delta": None if v is None or w is None else w - v,
                 "issues": issues,
+                "semanticWarnings": semantic_warnings(old, new) if old and new else [],
             }
         )
 
@@ -195,6 +197,8 @@ def verdict_of(report):
         issues.append("检测到新增受保护内容，请核对真实来源")
     if data["movedFacts"]:
         issues.append("识别到受保护内容跨段位置变化，需核对关联")
+    if any(row.get("semanticWarnings") for row in report["alignment"]):
+        issues.append("否定、方向、确定性或条件等表达线索有变化，请逐段核实含义")
     if any(row["beforeId"] is not None and row["afterId"] is None for row in report["alignment"]):
         issues.append("原文段落减少，请核对是否遗漏信息")
     # Style values and differences are observations, never the approval criterion.

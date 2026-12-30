@@ -27,6 +27,7 @@ if str(Path(__file__).resolve().parent) not in sys.path:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lcw_scoring import CONFIG, language_info, normalize_style, score_chunks
+from lcw_strategy import recommend, LABELS, VERSION as STRATEGY_VERSION
 
 SectionType = Literal[
     "abstract",
@@ -53,7 +54,7 @@ REPORT_NOTICE = ("本地风格提示，不鉴定作者、不认定学术不端�
                  "请阅读全文、核实事实、自主判断与修改；本次检测不改原稿，不自动代写。")
 REPORT_PRIVACY = ("默认检测不上传、不向维护者发数据、无遥测。报告含原文，请妥善保存；"
                   "第三方 Agent、浏览器、同步盘的行为不受本工具控制。")
-VERSION = "1.0.0-public-rc1"
+VERSION = "1.0.0-public-rc2"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -899,12 +900,26 @@ def local_html(scan: dict, rows: list[dict], summary: dict) -> str:
         anchor = c["chunkId"]
         loc = f'{esc(section_name(c))} · 第 {c["paragraphId"]} 段 · 字符 {c["start"]+1}–{c["end"]}'
         bars.append(f'<a class="{color}" href="#{anchor}" title="{loc}" style="flex:{c["charCount"]}"></a>')
+        plan = row["strategy"]
+        primary = plan["primary"]
+        evidence = "、".join(primary["evidence"]) or "无明确线索"
+        secondary = plan["secondary"]
+        extra = ("<small>辅助策略：" + esc(secondary["label"] + "：" + secondary["action"] +
+                 " 核对：" + secondary["verify"]) + "</small>") if secondary else ""
+        counts = plan["protectedCounts"]
+        protected = "、".join(f"{label} {counts[key]} 项" for key,label in
+                    (("numbers","数字"),("quantities","数值单位"),("citations","引用"),("models","术语型号")))
         cards.append(f"""<article id="{anchor}" class="{color}">
 <header><b>{labels[color]}风险 · {100*r.styleScore:.1f} 分</b> {loc}</header>
-<p>{esc(row["text"])}</p><small>{esc(report_reason(r))}</small></article>""")
+<p>{esc(row["text"])}</p><small>{esc(report_reason(r))}</small>
+<details class="strategy" {"open" if plan["decision"] == "targeted_review" else ""}><summary>润色建议 · {esc(primary["label"])}</summary>
+<small>依据：{esc(evidence)}</small><small>{esc(primary["action"])}</small>
+<small>修改后核查：{esc(primary["verify"])}</small>{extra}
+<small>识别到的保护项（按出现次数）：{esc(protected)}。{esc(plan["guard"])}</small></details></article>""")
     sections = "".join(f'<div>{esc(name)} · {sec["styleScore"]*100:.1f} 分 · {sec["chars"]} 字符</div>'
                        for name, sec in summary["sections"].items())
     counts = summary["riskChars"]
+    strategy_overview = " · ".join(f"{LABELS[k]} {v} 段" for k,v in summary["strategyCounts"].items() if v)
     notes = {"insufficient_text":"可分析文字不足，仅供逐段检查。", "short":"短文本，结果容易波动。", "normal":""}
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
@@ -920,7 +935,7 @@ nav a:hover,article:target{{outline:2px solid #156795}}article{{border-left:5px 
 .low{{--line:#208161;--tint:#eef9f3}}.medium{{--line:#a0650b;--tint:#fff7e5}}.high{{--line:#bd3737;--tint:#fff1ef}}
 b{{color:var(--line);padding-right:12px}}p{{background:var(--tint);padding:12px;overflow-wrap:anywhere;white-space:pre-wrap;margin:12px 0}}
 button{{border:1px solid #b5c4c7;background:#fff;color:#284b55;border-radius:5px;padding:7px 12px;margin:6px 3px;cursor:pointer}}
-button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px}}summary{{cursor:pointer}}
+button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px}}summary{{cursor:pointer}}.strategy{{background:#f5f8fc;border:1px solid #dce4ef;border-radius:6px;padding:10px;margin-top:10px}}.strategy summary{{font-weight:bold;color:#284b55}}
 @media print{{main{{width:100%;margin:0}}article,article[hidden]{{display:block;break-inside:avoid}}button{{display:none}}body{{background:white}}}}
 </style><main><aside>橘子中文写作自检　·　规则提示 · 离线检测　·　{esc(scan["createdAt"][:10])}</aside>
 <h1>{title}</h1><aside>{summary["totalChars"]:,} 个正文字符　·　{summary["paragraphCount"]} 个正文段落　·　{summary["fragmentCount"]} 个片段</aside>
@@ -930,6 +945,7 @@ button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px
 <div>低风险字符占比<strong>{percent(summary["remainingRatio"])}</strong></div></div>
 <div><b>请自行阅读全文、核对事实并自主修改</b></div><small>{esc(REPORT_NOTICE)}</small><small>{esc(REPORT_PRIVACY)}</small><small>{notes[info["lengthStatus"]]}{DETECTION_SCOPE}</small>
 <small>按非空白字符加权。中风险从 {CONFIG["medium"]*100:g} 分起，高风险从 {CONFIG["high"]*100:g} 分起。颜色仅表示本地风格特征提示，不代表文字创作来源。</small>
+<small>润色策略（主策略分布，仅供人工复核）：{esc(strategy_overview)}。</small>
 <nav aria-label="按原文顺序，点击定位片段">{"".join(bars)}</nav><details><summary>章节分数与统计范围</summary>
 {sections}<small>段号按非空段落编号，包含标题。{"含表格" if scan.get("includeTables") else "默认不计表格"}，不计参考文献与不足 {REPORT_FRAGMENT_MIN_CHARS} 字符的短段。</small></details></section>
 <div id="choices"><button data-mode="all" aria-pressed="true">全部</button><button data-mode="high">高风险</button><button data-mode="medium">中风险</button><button data-mode="low">低风险</button> <small id="status" role="status"></small></div>
@@ -987,6 +1003,10 @@ def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
     counts = {k:0 for k in ("low", "medium", "high")}
     rows, entries, sections = [], [], {}
     score = 0.0
+    strategy_counts = {key:0 for key in LABELS}
+    paragraph_counts = {}
+    for c in chunks:
+        paragraph_counts[c["paragraphId"]] = paragraph_counts.get(c["paragraphId"],0)+1
     for c, r in zip(chunks, results, strict=True):
         n, value, risk = c["charCount"], r["styleScore"], r["risk"]
         if c["chunkId"] != r["chunkId"] or not 0 <= value <= 1 or risk not in counts:
@@ -994,12 +1014,14 @@ def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
         counts[risk] += n
         score += n*value
         r_obj=Result(c["chunkId"], risk, value, r["reason"], r["signals"])
-        rows.append(dict(chunk=c,result=r_obj,text=c["text"]))
+        strategy = recommend(c, context_limited=paragraph_counts[c["paragraphId"]]>1)
+        strategy_counts[strategy["primary"]["id"]]+=1
+        rows.append(dict(chunk=c,result=r_obj,text=c["text"],strategy=strategy))
         section = section_name(c)
         s = sections.setdefault(section, {"chars":0,"sum":0.0})
         s["chars"]+=n; s["sum"]+=n*value
         entries.append({k:c[k] for k in ("chunkId","paragraphId","start","end","charCount")} |
-                       {"styleScore":value,"risk":risk,"signals":r["signals"]})
+                       {"styleScore":value,"risk":risk,"signals":r["signals"],"strategy":strategy})
     for s in sections.values():
         s["styleScore"]=round(s.pop("sum")/s["chars"],6)
     flagged=counts["medium"]+counts["high"]
@@ -1009,7 +1031,8 @@ def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
                  "flaggedChars":flagged,"totalChars":total,"fragmentCount":len(rows),
                  "paragraphCount":len({c["paragraphId"] for c in chunks}),"languageInfo":scan["languageInfo"],
                  "sections":sections,"thresholds":{"medium":CONFIG["medium"],"high":CONFIG["high"]},
-                 "segments":entries,"notice":USE_NOTICE,"privacy":PRIVACY_NOTICE}
+                 "segments":entries,"strategyVersion":STRATEGY_VERSION,"strategyCounts":strategy_counts,
+                 "notice":USE_NOTICE,"privacy":PRIVACY_NOTICE}
 
 
 def detect(path: Path, out_dir: Path, include_tables=False):

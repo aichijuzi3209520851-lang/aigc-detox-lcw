@@ -401,6 +401,7 @@ def read_inputs(source: Path, plan: Path, protect=()):
 
 def preview_plan(doc, replacements):
     items=[]
+    from lcw_strategy import semantic_warnings
     selected=[]
     for index,item in enumerate(replacements,1):
         issues=list(replacement_check(item))
@@ -412,6 +413,7 @@ def preview_plan(doc, replacements):
         elif item.occurrence is not None and item.occurrence>len(matches):
             issues.append("occurrence_out_of_range")
         chosen=None
+        semantic=[]
         if not issues:
             chosen=matches[(item.occurrence or 1)-1]
             if chosen["ambiguousWithinParagraph"]:
@@ -425,6 +427,7 @@ def preview_plan(doc, replacements):
             # term (e.g. "mm" next to "12.5", "[" in "[1]"). Audit the full paragraph.
             full=units_text(units)
             expected=full[:chosen["start"]]+item.replacementText+full[chosen["end"]:]
+            semantic=semantic_warnings(full,expected)
             paragraph_check=Replacement(full,expected,protectTerms=item.protectTerms)
             issues.extend(k for k in replacement_check(paragraph_check) if k not in issues)
             if any(chosen["paragraphIndex"]==prior["paragraphIndex"] and
@@ -434,7 +437,7 @@ def preview_plan(doc, replacements):
             if not issues:
                 selected.append(chosen)
         items.append({"index":index,"matchCount":len(matches),"selected":chosen,
-                      "issues":issues,"willApply":not issues})
+                      "issues":issues,"semanticWarnings":semantic,"willApply":not issues})
     return {"total":len(items),"applicable":sum(r["willApply"] for r in items),"items":items}
 
 

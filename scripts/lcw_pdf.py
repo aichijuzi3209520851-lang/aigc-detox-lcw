@@ -339,6 +339,10 @@ def render_local_pdf(path: Path, scan: dict, rows: list[dict], summary: dict, *,
         original_cell.append(paragraph(row["text"], body_style))
         if reason:
             original_cell.extend([Spacer(1, 2), paragraph(f"提示依据：{reason}", reason_style)])
+        strategy = row.get("strategy")
+        if strategy and strategy["decision"] != "retain":
+            from lcw_strategy import compact_advice
+            original_cell.extend([Spacer(1, 2), paragraph("润色建议：" + compact_advice(strategy), reason_style)])
         display = f"{value*100:.1f} / 100"
         score = Paragraph(
             f'<b>{label}</b><br/><font color="{accent.hexval()}">{display}</font>',
