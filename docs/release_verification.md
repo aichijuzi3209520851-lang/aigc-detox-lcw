@@ -43,7 +43,7 @@ Windows Python 3.11.4，执行 `python -B -m pytest -q -p no:cacheprovider`，**
 
 ## 2026-12-30 rc5：证据范围与对比可靠性
 
-第二轮实验候选独立训练、校准和验收后仍未达到发布条件，未切换评分引擎。正式版新增 `evidenceScope`、`comparisonScope`，覆盖短文、语言、未充分纳入和前后覆盖变化的提醒；详见[第二轮研发验收](detector_research_round2.md)。Linux 云端完整回归 96 项通过、2 项 Windows 专属检查跳过；本轮未修改 Windows 启动器或网络路径规则。合成样例实跑 523 字符、7 片段、13.9631/100，并生成 2 页经典蓝白报告。
+第二轮实验候选独立训练、校准和验收后仍未达到发布条件，未切换评分引擎。正式版新增 `evidenceScope`、`comparisonScope`，覆盖短文、语言、未充分纳入和前后覆盖变化的提醒；详见[第二轮研发验收](detector_research_round2.md)。Linux 云端完整回归 96 项通过、2 项 Windows 专属检查跳过；本机 Windows Python 3.11.4 复测 98/98 项通过（17.07 秒，仅既有第三方插件弃用提示），包括此前跳过的两项。本轮未修改 Windows 启动器或网络路径规则。合成样例实跑 523 字符、7 片段、13.9631/100，并生成 2 页经典蓝白报告。
 
 ## 边界与未验证项
 
