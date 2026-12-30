@@ -31,7 +31,9 @@ python -B scripts/aigc_detox_lcw_scan.py detect "输入文件.docx"
 2. 让用户检查原句和替换内容、确认具体计划。只有获准处理的必要内容才可交给外部模型；本工具不包含语言模型，也不会自动生成替换内容。
 3. 按 [编辑指南](docs/editing.md) 运行 `lcw_edit.py dry-run`；报告任何不能执行、定位不唯一或事实变化的问题。合格预演不是用户同意。
 4. 用户实质确认后，使用 `lcw_edit.py apply --confirmed` 另存一份新 Word 文件，并传入预检结果中的 `--expected-source-sha256` 和 `--expected-plan-sha256` 绑定实际获准修改的文件。任一指纹有变化须重新预检与确认。可加 `--track-changes` 留存修订。不要覆盖或静默接受不一致的事实。
-5. 用 `lcw_review.py` 查看前后变化，提示作者核对所有原文、数字、引用和实际结论。风格分变化只作参考，不是质量或通过判断。
+5. 上述 `apply` 默认自动执行完整闭环：改前只读检测并生成 HTML/PDF → 按已确认计划另存 Word → 改后重新检测并生成 HTML/PDF → 前后对比 HTML/JSON。不得以仅生成 Word、排版预览 PDF 或 `lcw_review.py` JSON 作为完整交付。
+6. 核实退出码为 0、`workflowStatus=COMPLETE`，并确认改前/改后两份 HTML、两份 PDF、前后对比 HTML/JSON 及流程结果文件实际存在；向用户列出 Word、改前/改后 HTML/PDF 和对比 HTML 的本机路径。若 `INCOMPLETE`，说明失败环节及已生成文件，不宣称完成、不重复应用修改。已有修改稿时使用 `python -B scripts/lcw_workflow.py "原稿.docx" "修改稿.docx"` 补齐报告与对比，不再改稿。
+7. 提示作者核对所有原文、数字、引用和实际结论；`COMPLETE` 只代表产物完整，`REVIEW/CHECK/FACT_CHANGE` 是需要人工解释的复核状态，风格分不是通过判断。
 
 用户未授权具体改动时停止在建议阶段。没有执行、没有结果文件就不能宣称已处理。禁止代写学术成果、伪造依据、假报平台分数或针对检测反复改写。
 

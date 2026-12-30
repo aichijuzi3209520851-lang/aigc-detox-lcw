@@ -518,6 +518,7 @@ def main(argv=None):
             cmd.add_argument("--track-changes",action="store_true")
             cmd.add_argument("--expected-source-sha256")
             cmd.add_argument("--expected-plan-sha256")
+            cmd.add_argument("--reports-dir",type=Path,help="改前、改后和对比报告的本机目录")
     args=parser.parse_args(argv)
     print("可选编辑辅助只执行你批准的具体替换；不代写、不担保检测结果。请先阅读全文并核对事实。",file=sys.stderr)
     print(PRIVACY_NOTICE,file=sys.stderr)
@@ -530,13 +531,17 @@ def main(argv=None):
         else:
             out=ensure_local_path(args.out)
             require_distinct_output(out_json,source,plan,out,fresh=True)
-            result=apply_replacements(source,plan,out,confirmed=args.confirmed,
+            from lcw_workflow import run_confirmed
+            result=run_confirmed(source,plan,out,confirmed=args.confirmed,
                 track_changes=args.track_changes,protect=args.protect_terms,
-                source_hash=args.expected_source_sha256,plan_hash=args.expected_plan_sha256)
+                source_hash=args.expected_source_sha256,plan_hash=args.expected_plan_sha256,
+                reports_dir=args.reports_dir)
         if out_json:
             write_json(out_json,result)
         print(json.dumps(result,ensure_ascii=False,indent=2))
-        return 1 if args.command=="dry-run" and result["applicable"]!=result["total"] else 0
+        if args.command=="dry-run":
+            return 1 if result["applicable"]!=result["total"] else 0
+        return 0 if result["workflowStatus"]=="COMPLETE" else 1
     except Exception as exc:
         print(f"未完成：{exc}",file=sys.stderr)
         return 1
