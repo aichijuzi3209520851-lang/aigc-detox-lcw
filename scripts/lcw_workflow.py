@@ -129,6 +129,18 @@ def comparison_html(folder, before, after, diff, before_lines=(), after_lines=()
     semantic_table = ("<h2>表达含义复核线索</h2><p>下表是词语出现次数变化，不是语义错误的证明。</p>"
                       "<table><thead><tr><th>正文段号（改前 → 改后）</th><th>线索</th><th>次数</th></tr></thead>"
                       "<tbody>" + semantic_rows + "</tbody></table>") if semantic_rows else ""
+    associations = diff.get("quantityAssociationWarnings", [])
+    association_rows = "".join(
+        f"<tr><td>{w['beforeParagraph']} → {w['afterParagraph']}</td>"
+        f"<td>{w['beforeClause']} → {w['afterClause']}</td>"
+        f"<td>{esc(w['beforeQuantity'])}</td><td>{esc(w['afterQuantity'])}</td></tr>"
+        for w in associations)
+    association_table = ("<h2>对象与数值的对应关系复核</h2>"
+                         "<p>同一段的数值虽保留，但在可匹配分句中的分配发生变化。"
+                         "段号包含表格；分句号为标点切分位置。仅供人工核对，不证明事实错误。</p>"
+                         "<table><thead><tr><th>提取段号（改前 → 改后）</th><th>分句号（改前 → 改后）</th>"
+                         "<th>改前数值</th><th>改后数值</th></tr></thead>"
+                         "<tbody>" + association_rows + "</tbody></table>") if associations else ""
     changes=changed_paragraphs_html(before_lines,after_lines,diff["alignment"]) if before_lines or after_lines else ""
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
@@ -152,7 +164,7 @@ del{{background:#ffdfdf;color:#8c2424}} ins{{background:#d8f3e0;color:#17582e;te
 <h2>事实及内容复核：{esc(diff["verdict"])}</h2><ul>{problems}</ul>
 <p>以下为规则识别到的文本差异；可能受格式、重复次数或语境影响，不代表事实一定错误。</p>
 <table><thead><tr><th>保护内容</th><th>改后缺少</th><th>改后新增</th></tr></thead><tbody>{fact_rows}</tbody></table>
-<p>可能跨段移动的保护内容：{moved}</p>{semantic_table}
+<p>可能跨段移动的保护内容：{moved}</p>{association_table}{semantic_table}
 {changes}
 <p>详细数据见 <a href="前后对比.json">前后对比.json</a>。报告可能含私人内容，请仅保存在本机。</p></main></html>"""
 
@@ -174,6 +186,7 @@ def finish_pair(before, after, folder, state, before_result, before_hash, after_
         f.write(comparison_html(folder, before_result, after_result, diff, old_lines, new_lines))
     state.update(comparisonHtml=str(html_path), comparisonJson=str(json_path),
                  verdict=diff["verdict"], problems=diff["problems"], comparisonScope=diff["comparisonScope"],
+                 quantityAssociationWarningCount=len(diff["quantityAssociationWarnings"]),
                  stage="全部报告与对比已生成", workflowStatus="COMPLETE")
 
 

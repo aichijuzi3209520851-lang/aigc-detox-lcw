@@ -33,7 +33,7 @@ if str(SCRIPT_DIR) not in sys.path:
 
 from aigc_detox_lcw_scan import iter_body_paragraph_elements, paragraph_units, w_tag, ensure_local_path, USE_NOTICE, PRIVACY_NOTICE  # noqa: E402
 
-from lcw_facts import difference
+from lcw_facts import difference, quantity_association_warnings
 from lcw_io import require_distinct_output
 
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
@@ -498,6 +498,7 @@ def preview_plan(doc, replacements):
             issues.append("occurrence_out_of_range")
         chosen=None
         semantic=[]
+        associations=[]
         if not issues:
             chosen=matches[(item.occurrence or 1)-1]
             if chosen["ambiguousWithinParagraph"]:
@@ -515,6 +516,7 @@ def preview_plan(doc, replacements):
             full=units_text(units)
             expected=full[:chosen["start"]]+item.replacementText+full[chosen["end"]:]
             semantic=semantic_warnings(full,expected)
+            associations=quantity_association_warnings(full,expected)
             paragraph_check=Replacement(full,expected,protectTerms=item.protectTerms)
             issues.extend(k for k in replacement_check(paragraph_check) if k not in issues)
             if any(chosen["paragraphIndex"]==prior["paragraphIndex"] and
@@ -524,14 +526,15 @@ def preview_plan(doc, replacements):
             if not issues:
                 selected.append(chosen)
         items.append({"index":index,"matchCount":len(matches),"selected":chosen,
-                      "issues":issues,"semanticWarnings":semantic,"willApply":not issues})
+                      "issues":issues,"semanticWarnings":semantic,
+                      "quantityAssociationWarnings":associations,"willApply":not issues})
     return {"total":len(items),"applicable":sum(r["willApply"] for r in items),"items":items}
 
 
 def dry_run(source: Path,plan: Path,protect=()):
     doc,replacements,source_sha,plan_sha=read_inputs(source,plan,protect)
     return preview_plan(doc,replacements)|{"sourceSha256":source_sha,"planSha256":plan_sha,
-            "note":"仅预览准确匹配位置和事实护栏，不能核实事实真伪或语义等价；请作者审阅。无原稿或替换文本回显。"}
+            "note":"仅预览准确匹配位置和事实护栏，不能核实事实真伪或语义等价；请作者审阅。不回显整段原稿或替换文本；对应关系提示仅列分句号及数值。"}
 
 
 def apply_replacements(source: Path,plan: Path,output: Path,*,confirmed=False,

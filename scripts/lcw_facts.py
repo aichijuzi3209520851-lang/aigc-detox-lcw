@@ -73,3 +73,41 @@ def difference(before, after, protect=()):
         singular = "Quantity" if name == "quantities" else name.title()[:-1]
         diff["lost" + singular + "Count"] = len(diff["lost" + name.title()])
     return diff
+
+
+# Match only stable, unique clause contexts containing one recognized quantity.
+# Counts alone cannot distinguish a swap. This intentionally avoids guessing
+# subjects, resolving pronouns, or asserting semantic equivalence.
+_CLAUSE_RE = re.compile(r"[，。；！？、;!?]|\.(?!\d)|,(?!\d)|\n")
+
+
+def quantity_association_warnings(before, after):
+    if before == after:
+        return []
+    def contexts(text):
+        body = NARRATIVE_RE.sub(" ", PAREN_RE.sub(" ", CITATION_RE.sub(" ", text)))
+        found = {}
+        for ordinal, clause in enumerate(_CLAUSE_RE.split(body), 1):
+            matches = list(QUANTITY_RE.finditer(clause))
+            if len(matches) != 1:
+                continue
+            m = matches[0]
+            prefix = re.sub(r"\s+", "", clause[:m.start()])
+            suffix = re.sub(r"\s+", "", clause[m.end():])
+            if len(prefix) < 2 or not any(c.isalpha() for c in prefix):
+                continue
+            anchor = (prefix, suffix)
+            quantity = normalized_number(m[1]) + m[2].replace("％", "%").replace("℃", "°C").replace("μ", "µ")
+            found.setdefault(anchor, []).append((ordinal, quantity))
+        return {k: v[0] for k, v in found.items() if len(v) == 1}
+
+    old, new = contexts(before), contexts(after)
+    shared = old.keys() & new.keys()
+    # Only flag a redistribution among stable contexts when the same quantities
+    # are retained within those contexts; ordinary changed values are handled
+    # by the existing occurrence audit.
+    changed = sorted((k for k in shared if old[k][1] != new[k][1]), key=lambda k: old[k][0])
+    if len(changed) < 2 or Counter(old[k][1] for k in changed) != Counter(new[k][1] for k in changed):
+        return []
+    return [{"beforeClause": old[k][0], "afterClause": new[k][0],
+             "beforeQuantity": old[k][1], "afterQuantity": new[k][1]} for k in changed]

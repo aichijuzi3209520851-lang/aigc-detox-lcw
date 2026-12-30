@@ -54,7 +54,7 @@ REPORT_NOTICE = ("风格提示不是来源判断：低分不证明人工写作�
                  "请阅读全文、核实事实、自主判断与修改；本次检测不改原稿，不自动代写。")
 REPORT_PRIVACY = ("默认检测不上传、不向维护者发数据、无遥测。报告含原文，请妥善保存；"
                   "第三方 Agent、浏览器、同步盘的行为不受本工具控制。")
-VERSION = "1.0.0-public-rc5"
+VERSION = "1.0.0-public-rc6"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [

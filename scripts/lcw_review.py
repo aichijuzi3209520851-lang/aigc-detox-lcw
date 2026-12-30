@@ -28,7 +28,7 @@ from aigc_detox_lcw_scan import (  # noqa: E402
     split_sentences,
 )
 from lcw_io import require_distinct_output
-from lcw_facts import CITATION_RE, difference, facts
+from lcw_facts import CITATION_RE, difference, facts, quantity_association_warnings
 from lcw_scoring import CONFIG, normalize_style, score_chunks
 from lcw_strategy import semantic_warnings
 
@@ -151,11 +151,15 @@ def compare(before, after, protect=(), *, all_before=None, all_after=None):
         )
 
     losses, gains = Counter(), Counter()
+    associations = []
     for i, j in aligned(original, rewritten):
         old = original[i] if i is not None else ""
         new = rewritten[j] if j is not None else ""
         if old == new:
             continue
+        if old and new:
+            associations.extend(dict(w, beforeParagraph=i+1, afterParagraph=j+1)
+                                for w in quantity_association_warnings(old, new))
         old_facts, new_facts = facts(old, protect), facts(new, protect)
         for key in old_facts:
             losses.update(old_facts[key] - new_facts[key])
@@ -166,6 +170,7 @@ def compare(before, after, protect=(), *, all_before=None, all_after=None):
         "alignment": rows,
         "chars": {"before": sum(map(count_chars, before)), "after": sum(map(count_chars, after))},
         "facts": changes,
+        "quantityAssociationWarnings": associations,
         "sentenceRhythm": {
             "beforeCV": a["cv"],
             "afterCV": b["cv"],
@@ -197,6 +202,8 @@ def verdict_of(report):
         issues.append("检测到新增受保护内容，请核对真实来源")
     if data["movedFacts"]:
         issues.append("识别到受保护内容跨段位置变化，需核对关联")
+    if report.get("quantityAssociationWarnings"):
+        issues.append("对象与数值的对应关系可能变了，请人工核对")
     if any(row.get("semanticWarnings") for row in report["alignment"]):
         issues.append("否定、方向、确定性或条件等表达线索有变化，请逐段核实含义")
     if any(row["beforeId"] is not None and row["afterId"] is None for row in report["alignment"]):
@@ -245,6 +252,7 @@ def main(argv=None):
         # Print useful status only; fact details and locations remain in optional local JSON.
         print(json.dumps({"verdict":verdict,"notes":problems,"styleObservation":report["style"],
                           "factsChanged":any(v for k,v in report["facts"].items() if isinstance(v,list)),
+                          "quantityAssociationWarningCount":len(report["quantityAssociationWarnings"]),
                           "jsonPath":str(out) if out else None,"note":report["note"]},ensure_ascii=False,indent=2))
         return {"REVIEW":0,"CHECK":1,"FACT_CHANGE":2}[verdict]
     except Exception as exc:

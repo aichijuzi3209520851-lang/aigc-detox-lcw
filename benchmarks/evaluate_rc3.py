@@ -155,7 +155,7 @@ def load_sources(directory):
 
 def evaluate(directory):
     start=time.perf_counter()
-    if VERSION not in {"1.0.0-public-rc3","1.0.0-public-rc4","1.0.0-public-rc5"} or (CONFIG["medium"],CONFIG["high"])!=THRESHOLDS:
+    if VERSION not in {"1.0.0-public-rc3","1.0.0-public-rc4","1.0.0-public-rc5","1.0.0-public-rc6"} or (CONFIG["medium"],CONFIG["high"])!=THRESHOLDS:
         raise ValueError("this release audit is fixed to rc3's declared thresholds")
     records,manifest,overlaps=load_sources(directory)
     for i,r in enumerate(records,1):
