@@ -8,10 +8,18 @@ import pytest
 from docx import Document
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from lcw_facts import quantity_association_warnings
+from lcw_facts import facts, quantity_association_warnings
 from lcw_review import compare, verdict_of
 from lcw_edit import dry_run
 from lcw_workflow import report_pair
+
+
+@pytest.mark.parametrize("label", ["图7 所示", "表 7 所列", "图7所载", "表7所给出"])
+def test_figure_particle_is_not_school_counter(label):
+    assert facts(label)["quantities"] == {}
+    assert facts(label)["numbers"] == {"7": 1}
+    assert facts(label + "的7所示范学校和七所中学")["quantities"] == {"7所": 1, "七所": 1}
+    assert facts("学校数量为7 所。")["quantities"] == {"7所": 1}
 
 A = "模块甲的启动延时为 20 ms，模块乙的启动延时为 80 ms。"
 B = "模块甲的启动延时为 80 ms，模块乙的启动延时为 20 ms。"

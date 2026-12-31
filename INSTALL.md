@@ -81,6 +81,8 @@ Get-Content -LiteralPath (Join-Path $target 'SKILL.md') -TotalCount 8
 
 仅检查时使用原有 detect 入口。希望改善 DOCX 写作时，先按 [章节指南](docs/editing.md) 用 `prepare` 生成改前报告、审阅页和章节包，通读核对后再选择、预检、确认、另存新稿并复检。文章和研究材料须由作者明确指定，不读旧文。请作者亲自核实最终稿，不承诺任何检测结果。
 
+测试 rc10-dev1 时请在独立副本目录执行 `python -B scripts/lcw_doctor.py` 核对版本，无需切换当前客户端。用 `python -B scripts/lcw_chapters.py prepare "原稿.docx" --notes "材料与意见.json" --notes-only` 独立查看助手意见。缺少逐段通读声明时先按[指南](docs/editing.md)核对范围。移除 --notes-only 沿用合并模式。正式安装仍以 rc8 为准。
+
 在实际安装源目录验收 rc8 的章节入口。此命令只用随包虚构示例，示例有待补问题，可能没有可接受的替换。
 
 ```powershell

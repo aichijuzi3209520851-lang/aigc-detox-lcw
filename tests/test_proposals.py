@@ -147,3 +147,72 @@ def test_citation_stays_on_supported_claim_across_introductory_comma():
     text = "已有研究表明，膜污染会影响能耗[2]，但本研究只记录进水温度。研究团队对采样记录进行了比较。"
     row = propose([text], {1: "讨论"})[1]
     assert not row["questions"] and "研究团队比较了采样记录" in row["replacementText"]
+
+
+PAIR = "本研究比较了实验组和对照组。"
+TASKS = "前者在讲解后独立标注论据，再与同伴互评并填写记录表，后者在讲解后独立标注论据，随后自行复核并填写记录表。"
+METHOD = "研究团队比较了两批按相同程序完成基线测量的样本，结果显示两批样本在相同条件下的平均温度分别为 17 ℃ 和 18 ℃。"
+PARALLEL = "一方面，值班员需核实当日的取样时间和保存状态，填写交接说明，另一方面，检测员需核实样品标签和批次信息，签字后交接。"
+
+
+@pytest.mark.parametrize("source,target", [
+    (PAIR + TASKS, PAIR + TASKS.replace("前者", "实验组").replace("，后者", "；对照组")),
+    (METHOD, METHOD.replace("，结果", "。结果")),
+    (PARALLEL, PARALLEL.replace("，另一方面", "；另一方面")),
+    ("课程评价指标有以下几类。具体来说，这些指标主要包括出勤率、参与度和作业质量等。",
+     "课程评价指标主要包括出勤率、参与度和作业质量等。"),
+])
+def test_explicit_relationships(source, target):
+    row = propose([source], {1: "正文"})[1]
+    assert row["replacementText"] == target
+    assert facts(source) == facts(target)
+    assert not propose([target], {1: "正文"})
+
+
+@pytest.mark.parametrize("text", [
+    "本研究比较了实验组、对照组和验证组。" + TASKS,
+    "研究对象为实验组或对照组。" + TASKS,
+    "研究对象为实验组和对照组。" + "前者每天练习，后者每周练习。",
+    PAIR + "其他课程还设有预备班。" + TASKS,
+    PAIR + TASKS.replace("前者", "如果前者"),
+    "课程评价指标有以下几类。这些因素包括场地、人员与经费。",
+    "课程评价指标有很多。主要包括出勤率、参与度和作业质量等。",
+    "如果" + METHOD,
+    METHOD.replace("结果显示", "结果显示[1]，"),
+    "已有研究指出，" + PARALLEL[:-1] + "[2]。",
+    "本研究采用的是问卷调查法和访谈法。" + TASKS,
+    "施工安全问题有以下几种。包括设计、采购在内的所有环节均有违规现象。",
+    "本研究在系统分析了所有学生第一学期的实验记录后，结果显示学生在各项练习中的参与程度均有变化，差异集中在讨论环节。",
+    "本研究未能确认以下说法是否属实，即研究团队在试点学校开展了为期一学年的跟踪调查，结果显示毕业生的阅读兴趣有所提高。",
+])
+def test_no_speculative_resolutions(text):
+    assert not propose([text], {1: "正文"}).get(1, {}).get("replacementText")
+
+
+def test_no_cross_paragraph_guess_or_evidence_override():
+    assert not propose([PAIR, TASKS], {1: "方法", 2: "方法"})
+    row = propose([PAIR + TASKS + "数据来源待补。"], {1: "方法"})[1]
+    assert row["questions"] and not row["replacementText"]
+
+
+def test_duplicated_figure_intro_requires_a_direct_observation():
+    lead = "根据表8所示的数据可以看出，"
+    result = "两地受访学校分别为 9 所和 12 所。"
+    item = propose([lead+result], {1: "结果"})[1]
+    assert item["replacementText"] == "表8显示，" + result
+    for sentence in ("如表8所示，"+result, "由表8可知，"+result,
+                     lead+"两地受访学校可能为 9 所，尚待核实。",lead+"生产条件与参与率有关。"):
+        assert not propose([sentence], {1: "结果"})
+
+
+def test_recover_unique_metric_after_intervening_measurement_note():
+    comparison = "东区和西区的平均等候时间分别为 12 分钟和 8 分钟。"
+    context = "值班员只记录工作日的到场信息。"
+    end = "该差异仅在早班出现。"
+    result = propose([comparison + context + end], {1: "结果"})[1]
+    assert result["replacementText"] == comparison + context + "平均等候时间的差异仅在早班出现。"
+    for text in (comparison + end, comparison + "两区的拥挤程度也有差异。" + end,
+                 comparison.replace("8 分钟", "12 分钟") + context + end,
+                 comparison + "值班员只记录两区客流量的变化。" + end,
+                 comparison + "两区使用不同的客流量统计方法。" + end):
+        assert not propose([text], {1: "结果"})

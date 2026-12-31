@@ -4,8 +4,9 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
-from lcw_facts import CITATION_RE, NARRATIVE_RE, PAREN_RE, facts
+from lcw_facts import CITATION_RE, NARRATIVE_RE, PAREN_RE, facts, quantity_association_warnings
 from lcw_strategy import semantic_warnings
+from lcw_relations import clarify_relations
 
 
 _SUBJECT = r"本研究|本文|本章|本节|研究人员|研究者|研究团队|课题组"
@@ -36,6 +37,123 @@ _EFFECT = re.compile(r"(?:显著|大幅|明显)(?:提高|提升|改善|降低|�
 _TEST = re.compile(r"(?i)(?<![a-z])p\s*(?:值\s*)?[为=<>≤≥＜＞]\s*(?:0?\.\d+|1\b)|置信区间")
 _FIGURE = re.compile(r"[图表]\s*\d+(?:[.\-－]\d+)*")
 _FIGURE_INTRO = re.compile(rf"^从({_FIGURE.pattern})(\s*)中?可以(?:清楚地)?看出，")
+_FIGURE_DUPLICATION = re.compile(
+    rf"^(?:由|根据|从)({_FIGURE.pattern})(?:中|所示的?(?:数据|结果)?|的数据|的结果)?可(?:以)?(?:清晰地|明显地|清楚地)?(?:看出|发现|得知|知)，")
+
+
+def _report_observation(sentence, prior, reasons):
+    """Shorten a duplicated reading instruction, never the interpretation."""
+    intro = _FIGURE_DUPLICATION.match(sentence)
+    if not intro or not (_FIGURE_DUPLICATION.match(prior) or "所示" in intro[0]):
+        return sentence
+    observation = sentence[intro.end():]
+    if (not re.search(r"(?:分别为|为|占|达到|约为|等于|占比为)\s*\d", observation)
+            or re.search(r"推断|可能|可见|说明|趋势|由于|因此|显著|原因|表明|导致|意味着|证明|认为|应当|[\[\]［］]", observation)):
+        return sentence
+    reasons.append(f"把重复的读图提示缩为“{intro[1]}显示”，保留原指标、数值和比较对象。")
+    return intro[1] + "显示，" + observation
+
+# Name both referents only when their order and roles are explicit. Never
+# search a neighbouring paragraph for a convenient pair of nouns.
+_PAIR = re.compile(
+    rf"^(?:(?:{_SUBJECT})(?:比较|考察|选取|设置|采用)了?|(?:研究对象|比较对象|研究方法|样本|受试者)(?:分为|为|包括))"
+    r"(?P<a>[\u4e00-\u9fff]{1,8}(?P<kind>组|班|法|模型|方案|模式|样本|学校|地区|企业|平台))"
+    r"[和与及、](?P<b>[\u4e00-\u9fff]{1,8}(?P=kind))。$")
+_ROLES = re.compile(r"^前者(?P<one>[^。；]{8,105})[，；]后者(?P<two>[^。；]{8,105}。)$")
+_METRIC = re.compile(
+    r"^[\u4e00-\u9fff]{1,10}[与和、][\u4e00-\u9fff]{1,10}的"
+    r"(?P<name>[\u4e00-\u9fff]{1,10}(?:率|量|时间|时长|分数|得分|次数|浓度|速度|成本|温度|误差))"
+    r"分别为\s*(?P<x>\d+(?:\.\d+)?)\s*(?P<unit>[%％分秒米克]|分钟|小时|毫秒|次|人|元|℃|ms)"
+    r"\s*[和与、]\s*(?P<y>\d+(?:\.\d+)?)\s*(?P=unit)。$")
+
+
+def _name_difference(window, reasons):
+    if len(window) != 3 or not re.match(r"^(?:该|此|这一|这个)差异(?:只|仅|未|在|可能|主要)", window[2]):
+        return window[-1]
+    comparison, context, conclusion = window
+    metric = _METRIC.fullmatch(comparison)
+    if (not metric or float(metric["x"]) == float(metric["y"])
+            or not re.fullmatch(r"[^，。；]{0,16}(?:只记录|仅记录|只统计|仅统计|采用|使用)[^，。；]{6,35}。", context)
+            or re.search(r"差异|变化|相差|比较|分别|[高低大小]于|不同|对照|[与和、]|[“”《》]", context)
+            or re.search(r"[与和、]|及|分别|不同|[各该其]", metric["name"])
+            or re.search(r"引用|指出|假设|认为|可能|以及|或者|[\[\]［］]|[“”《》]", comparison+context)
+            or metric["name"] in conclusion):
+        return conclusion
+    reasons.append(f"中间插入了记录或测量说明，将差异明确为前文比较的“{metric['name']}”，请核对是否确指该项。")
+    return re.sub(r"^(?:该|此|这一|这个)差异", metric["name"]+"的差异", conclusion)
+_DEPENDENT = re.compile(
+    r"如果|只有|由于|因为|为了|虽然|尽管|即使|一旦|除非|若|当(?!日|天|地|年|前|月)|无论|只要|不论|即便|要么|"
+    r"未能|假(?:定|设|如)|据称|是否|能否|倘|难以|尚未|不能|可能|推测|认为|提到|声称|例如|比如|引述|"
+    r"不仅|不但|在[^，。]+(?:时|下)，|认为|指出|已有研究|据[^，]+，|[\[\]［］（）()：:]")
+_RESULT = re.compile(r"，(?=(?:研究|调查|分析|实验|试验|测量|统计|计算|模拟|仿真|回归|检验)?结果(?:表明|显示|说明|发现))")
+_METHOD = re.compile(r"^(?:本研究|本文|笔者|我们|研究人员|研究团队|课题组|本次研究|本实验|本试验)")
+_PARALLEL = (("一方面", "另一方面"), ("一是", "二是", "三是", "四是"),
+             ("其一", "其二", "其三", "其四"), ("首先，", "其次，", "最后，"))
+
+
+def _structure(sentence, reasons):
+    """Mark only boundaries supported by the author's own discourse markers."""
+    if len(sentence) < 54 or _DEPENDENT.search(sentence) or not sentence.endswith("。"):
+        return sentence
+    if _METHOD.match(sentence) and "；" not in sentence:
+        cut = _RESULT.search(sentence)
+        if cut and cut.start() >= 22 and len(sentence) - cut.end() >= 14:
+            left = sentence[:cut.start()]
+            if (not re.search(r"(?:后|前|时|下|上|中|之后|期间|以来|基础上|过程中|的情况下|以来)$", left)
+                    and re.search(r"调查了|分析了|比较了|测定了|检验了|构建了|研究了|进行了|记录了|测量了|评估了|开展了|计算了", left)):
+                reasons.append("研究过程与结果连在同一句，按原有的结果提示语断开，保留比较条件和结论。")
+                return left + "。" + sentence[cut.end():]
+    for markers in _PARALLEL:
+        if not sentence.startswith(markers[0]):
+            continue
+        cuts = [sentence.find("，" + marker) for marker in markers[1:]]
+        while cuts and cuts[-1] == -1:
+            cuts.pop()
+        if (not cuts or cuts != sorted(set(cuts)) or cuts[0] < 14
+                or any(sentence.count(marker) != 1 for marker in markers[1:len(cuts)+1])):
+            return sentence
+        parts = [sentence[i+1:j] for i, j in zip([-1]+cuts, cuts+[len(sentence)])]
+        if min(map(len, parts)) >= 12 and all("，" in part for part in parts) and "；" not in sentence:
+            reasons.append("并列各项内部已有逗号，按原文列举次序用分号区分各项。")
+            return "；".join(parts)
+    return sentence
+
+
+def _resolve_pair(prior, sentence, reasons):
+    match = _ROLES.fullmatch(sentence)
+    pair = _PAIR.fullmatch(prior) if match else None
+    if not pair or len(sentence) < 44 or sentence.count("前者") + sentence.count("后者") != 2:
+        return sentence
+    a, b = pair["a"], pair["b"]
+    if (a == b or any(x in sentence for x in (a, b))
+            or re.search(r"[和与及或的为是了将把按由在]|分别|两|各|前者|后者|其中|不同|其他|另一|所有|一个|某|该|本次|主要", a+b)
+            or _DEPENDENT.search(sentence)):
+        return sentence
+    reasons.append(f"依据上句的列举次序，将长句的“前者”“后者”分别写明为“{a}”“{b}”。")
+    return a + match["one"] + "；" + b + match["two"]
+
+
+# Keep an open list open. Do not infer an exhaustive list from examples.
+_LIST = re.compile(
+    r"^(?P<topic>[^，；。！？：]{2,22}?(?:问题|因素|指标|原因|措施|特征|特点|内容|方法|方式|途径|表现|功能))"
+    r"(?:有以下几个方面|有以下几点|有以下几种|有如下几种|有以下几类)[。，]"
+    r"(?:具体(?:来说|而言|来讲)，)?(?:这些(?:问题|因素|指标|原因|措施|特征|特点|内容|方法|方式|途径|表现|功能))?"
+    r"(?P<predicate>主要包括|具体包括|主要有|包括|主要表现为|具体表现为)"
+    r"(?P<items>[^。；！？：]{2,100}。)$")
+
+
+def _name_items(first, second, reasons):
+    match = _LIST.fullmatch(first + second)
+    if (not match or "、" not in match["items"] or "在内" in match["items"]
+            or _DEPENDENT.search(first + second)):
+        return None
+    topic = match["topic"]
+    repeated = re.search(r"这些(..)", first + second)
+    if (repeated and not topic.endswith(repeated[1])) or re.search(
+            r"并非|不|未|可能|认为|仅|或许|了|据|有很多|有多种", topic):
+        return None
+    reasons.append(f"把后文已列出的具体内容直接接到“{topic}”后，保留原有列举范围。")
+    return topic + match["predicate"] + match["items"]
 
 # Whole constructions only. Keep modality, negation and qualification outside matches.
 _CONSTRUCTIONS = (
@@ -59,6 +177,9 @@ _CONSTRUCTIONS = (
 
 
 def _clarify(sentence, reasons):
+    structured = _structure(sentence, reasons)
+    if structured != sentence:
+        return structured
     # A new subject can warrant a full stop, but never separate a condition
     # from its consequence or split an attribution from a source reference.
     if (len(sentence) >= 85 and not re.search(
@@ -135,7 +256,26 @@ def _revise(sentences, previous, following, index):
             if output and i == len(sentences)-1 and _EMPTY_END.fullmatch(source) and not following.startswith(("以上", "这些", "上述")):
                 reasons.append("段末只宣告本节内容结束，没有补充论点。")
                 continue
-            sentence = _clarify(source, reasons)
+            if output and output[-1] == prior and not _QUOTED.search(prior):
+                combined = _name_items(prior, source, reasons)
+                if combined:
+                    output[-1] = combined
+                    last_action, prior = None, source
+                    continue
+            compact = _name_items(source, "", reasons)
+            if compact:
+                output.append(compact)
+                last_action, prior = None, source
+                continue
+            sentence = _name_difference(sentences[i-2:i+1], reasons) if i >= 2 else source
+            if sentence == source:
+                sentence = _report_observation(source, prior, reasons)
+            if sentence == source and i:
+                sentence = _resolve_pair(prior, source, reasons)
+            if sentence == source:
+                sentence = _clarify(source, reasons)
+            if sentence == source:
+                sentence = clarify_relations(source, prior, reasons)
             direct = _direct_action(sentence)
             match = _RESEARCH.match(sentence) if direct != sentence else None
             if match:
@@ -198,6 +338,42 @@ def unresolved(text, records=()):
     return list(dict.fromkeys(_gaps(text, [masked for _, masked in _sentences(text)], records)))
 
 
+def wording_risks(source, target, warnings=None):
+    """Do not replace an exact quotation or discard a material qualifier."""
+    if _QUOTATION.findall(source) != _QUOTATION.findall(target):
+        yield "引号内的文字或作品名发生变化，请逐字核对原文并保留引文。"
+    # Quotes, parallel clauses and lexical cancellation make general semantic
+    # entailment impossible here. Hold clear paired changes for author review.
+    warnings = semantic_warnings(source, target) if warnings is None else warnings
+    delta = {w["category"]: w["after"] - w["before"] for w in warnings if w.get("kind") != "association"}
+    reassigned = sorted({w["category"] for w in warnings if w.get("kind") == "association"})
+    if reassigned:
+        yield "拟改可能改变了" + "、".join(reassigned) + "，请作者逐项对照原论断后再处理。"
+    causal = r"证实|验证了|证明|(?:直接|主要|根本|唯一)原因|造成|决定了|使得"
+
+    if ((delta.get("相关关系", 0) < 0 or delta.get("不确定及待核实", 0) < 0) and
+            (delta.get("因果关系", 0) > 0 or delta.get("确定性及强结论", 0) > 0
+             or len(re.findall(causal, target)) > len(re.findall(causal, source)))):
+        yield "拟稿可能把观察、相关或推测改成了因果或实证结论。请保留原判断，或由作者核实支持该判断的研究设计与证据。"
+    for term in ("必要的", "至少", "至多", "不超过", "仅限于", "尚不能", "初步", "未必"):
+        if source.count(term) > target.count(term):
+            yield f"拟稿减少了“{term}”这一限定，请核实适用范围或保留原文。"
+
+
+def _local_previews(pieces, masked, protect):
+    """Read-only, sentence-local hints. Never construct a selectable target."""
+    for n, (source, visible) in enumerate(zip(pieces, masked), 1):
+        if (source != visible or not source.endswith("。")
+                or list(_gaps(source, [visible], []))):
+            continue
+        # No cross-sentence context or assumption about an unresolved claim.
+        target, reasons = _revise([source], [], "", n)
+        if (target and target != source and reasons and facts(source, protect) == facts(target, protect)
+                and not semantic_warnings(source, target) and not list(wording_risks(source, target))
+                and not quantity_association_warnings(source, target)):
+            yield dict(sentence=n, source=source, suggestion=target, reason="".join(reasons))
+
+
 def propose(paragraphs, sections, *, evidence=(), protect=()):
     """Input positions are 1-based in the original non-table body, including headings."""
     records, figures = defaultdict(list), defaultdict(list)
@@ -240,4 +416,8 @@ def propose(paragraphs, sections, *, evidence=(), protect=()):
         else:
             checks.append("核对研究对象、动作顺序、条件与结论力度，确认删去的内容没有独立含义。")
         proposals[index] = dict(replacementText=revised, reason="".join(reasons), checks=checks, questions=questions)
+        if questions:
+            previews = list(_local_previews(pieces[index], masked[index], protect))
+            if previews:
+                proposals[index]["previewOnly"] = previews
     return proposals

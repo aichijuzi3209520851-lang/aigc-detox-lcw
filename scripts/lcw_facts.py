@@ -36,6 +36,15 @@ def _quantity(number, unit):
     return normalized_number(number) + unit.replace("％", "%").replace("℃", "°C").replace("μ", "µ")
 
 
+def _measurements(text):
+    # In 图7所示 the numeral is audited separately. Keep 7所示范学校.
+    for m in QUANTITY_RE.finditer(text):
+        if (m[2] == "所" and re.search(r"[图表]\s*(?:\d+[.－-])*$", text[max(0, m.start()-28):m.start()])
+                and re.match(r"\s*所(?:示(?!范)|列|载|呈现|展示|给出)", text[m.end(1):m.end()+8])):
+            continue
+        yield m
+
+
 MODEL_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:Qwen|Llama|LLaMA|Mistral|Kimi|ChatGLM|DeepSeek|GLM|Claude|Gemini|BERT|GPT|"
     r"ResNet|U-?Net|Transformer|XGBoost|SVM|LSTM|ViT|CNN|RNN|GRU|YOLO|MFCC|CQT|LoRA|"
@@ -66,7 +75,7 @@ def facts(text, protect=()):
     body = PAREN_RE.sub(author_year, body)
     body = NARRATIVE_RE.sub(author_year, body)
     numbers = Counter(normalized_number(n) for n in NUMBER_RE.findall(body))
-    quantities = Counter(_quantity(n, u) for n, u in QUANTITY_RE.findall(body))
+    quantities = Counter(_quantity(*m.groups()) for m in _measurements(body))
     quantities.update(n + u for n, u in CN_QUANTITY_RE.findall(body))
     models = Counter(MODEL_RE.findall(body))
     for term in set(protect):
@@ -95,7 +104,7 @@ def _parallel_quantities(clause):
     """Slots under a stable 'respectively' cue. Never infer the subject names."""
     if "分别" not in clause:
         return []
-    matches = list(QUANTITY_RE.finditer(clause))
+    matches = list(_measurements(clause))
     if len(matches) != 2:
         return []
     first, second = matches
@@ -121,7 +130,7 @@ def _quantity_contexts(text):
             continue
         # An enumeration may also consist of separate subject/value pairs.
         for item in clause.split("、"):
-            matches = list(QUANTITY_RE.finditer(item))
+            matches = list(_measurements(item))
             if len(matches) != 1:
                 continue
             m = matches[0]

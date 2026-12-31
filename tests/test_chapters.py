@@ -19,6 +19,45 @@ TEXT = FIRST + RESULT + "[1]。"
 PENDING = "调整顺序后，登记效率显著提高，原始测量记录保存在档案室。"
 
 
+def test_notes_only_separates_methods_without_bypassing_gaps(tmp_path):
+    doc = Document()
+    sample = "问卷的“参与频次”一项由研究人员核对，填写前需提供必要的说明。"
+    for text in (TEXT, PENDING, sample):
+        doc.add_paragraph(text)
+    source = tmp_path / "原稿.docx"
+    doc.save(source)
+    row = dict(paragraphId=3, sourceText=sample, checks=["核对题项"],
+               replacementText=sample.replace("填写前", "填写问卷前"), reason="明确对象", anchors=["参与频次"])
+    data = dict(sourceSha256=sha(source), suggestions=[row])
+    path = tmp_path / "notes.json"
+    write_json(path, data)
+    with pytest.raises(ValueError, match="段号"):
+        prepare(source, tmp_path, notes_only=True)
+    with pytest.raises(ValueError, match="范围"):
+        prepare(source, tmp_path, notes=path, notes_only=True)
+    data["reviewedParagraphs"] = [1, 2, 3]
+    path = tmp_path / "all.json"
+    write_json(path, data)
+    info = prepare(source, tmp_path, notes=path, notes_only=True)
+    assert info["suggest"] == [3] and info["ask"] == [2] and info["retain"] == [1]
+    assert prepare(source, tmp_path, notes=path)["suggest"] == [1, 3]
+    assert "原文与拟改均有" in Path(info["reviewPath"]).read_text("utf8")
+    assert select(source, Path(info["folder"]), tmp_path / "选定.json", accept_all=True,
+                  expected=info["reviewSha256"])["accepted"] == [3]
+    row["anchors"] = ["响应时间"]
+    path = tmp_path / "bad.json"
+    write_json(path, data)
+    with pytest.raises(ValueError, match="措辞"):
+        prepare(source, tmp_path, notes=path, notes_only=True)
+    del row["anchors"]
+    for term in ("必要的", "参与频次"):
+        row["replacementText"] = sample.replace(term, "")
+        path = tmp_path / (term + ".json")
+        write_json(path, data)
+        result = prepare(source, tmp_path, notes=path, notes_only=True)
+        assert result["ask"] == [2, 3] and not result["suggest"]
+
+
 @pytest.fixture
 def review(tmp_path):
     source = tmp_path / "原稿.docx"

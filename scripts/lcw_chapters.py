@@ -18,7 +18,7 @@ from lcw_edit import (ParagraphIndex, Replacement, force_utf8_stdout, json_diges
 from lcw_facts import facts, quantity_association_warnings
 from lcw_html import section_name
 from lcw_io import unique_fields
-from lcw_proposals import propose, unresolved
+from lcw_proposals import propose, unresolved, wording_risks
 from lcw_strategy import semantic_warnings
 from lcw_workflow import sha
 from lcw_sheet import review_html
@@ -32,15 +32,17 @@ def require_text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def author_input(path, digest, paragraphs, sections):
+def author_input(path, digest, paragraphs, sections, *, notes_only=False):
     if not path:
+        if notes_only:
+            raise ValueError("单独审阅助手意见须提供 --notes 和已通读段号")
         return [], {}
     data = read_json(path)
     if data.get("sourceSha256") != digest:
         raise ValueError("研究材料或建议与当前文稿不匹配")
     if data.keys() - {"sourceSha256", "evidence", "suggestions", "questions", "reviewedParagraphs"}:
         raise ValueError("仅接受当前论文的材料摘录与逐段建议")
-    if "reviewedParagraphs" in data and (data["reviewedParagraphs"] != list(sections)
+    if (notes_only or "reviewedParagraphs" in data) and (data.get("reviewedParagraphs") != list(sections)
                                         or any(type(i) is not int for i in data["reviewedParagraphs"])):
         raise ValueError("逐段复核范围不符，请核对遗漏、顺序或重复段号")
     additions = {}
@@ -69,6 +71,13 @@ def author_input(path, digest, paragraphs, sections):
                 if not isinstance(checks, list) or not checks or not all(map(require_text, checks)):
                     raise ValueError(f"第 {pid} 段须明确事实核查项")
                 additions[pid] = {k: row[k] for k in ("replacementText", "reason", "checks")}
+                if "anchors" in row:
+                    anchors = row["anchors"]
+                    if not isinstance(anchors, list) or not anchors or not all(
+                            require_text(a) and len(a.strip()) >= 2 and a in text and a in row["replacementText"]
+                            for a in anchors):
+                        raise ValueError(f"第 {pid} 段的具体措辞须逐字见于本段原文和拟改稿")
+                    additions[pid]["checks"] = checks + ["原文与拟改均有的措辞，请核对指向和范围：" + "、".join(anchors)]
     return data.get("evidence", []), additions
 
 
@@ -88,7 +97,7 @@ def locate(document, paragraphs):
     return positions
 
 
-def make_rows(document, paragraphs, sections, evidence, additions, protect, short):
+def make_rows(document, paragraphs, sections, evidence, additions, protect, short, *, notes_only=False):
     positions = locate(document, paragraphs)
     proposals = propose(paragraphs, sections, evidence=evidence, protect=protect)
     by_paragraph = {}
@@ -99,7 +108,7 @@ def make_rows(document, paragraphs, sections, evidence, additions, protect, shor
         text = paragraphs[pid-1]
         records = by_paragraph.get(pid, [])
         local = proposals.get(pid, {})
-        edit = additions.get(pid, local)
+        edit = additions.get(pid, local if not notes_only or local.get("questions") else {})
         questions = list(local.get("questions", []))
         target = edit.get("replacementText", "")
         checks = list(edit.get("checks", []))
@@ -124,12 +133,15 @@ def make_rows(document, paragraphs, sections, evidence, additions, protect, shor
             checks.extend("含义变化提醒 · " + w["category"] for w in warnings)
             if any(w["category"] == "逐项全称判断" and w["after"] > w["before"] for w in warnings):
                 questions.append("拟改新增逐项全称判断。请保留原文的适用范围；若确有依据，请先由作者核实各项。")
+            questions.extend(wording_risks(text, target, warnings))
         if questions:
             target = ""
         row = dict(paragraphId=pid, section=section, sourceText=text, replacementText=target,
                    action="ask" if questions else "suggest" if target else "retain",
                    reason=edit.get("reason", ""), checks=checks, questions=questions,
                    evidence=records)
+        if questions and not notes_only and pid not in short and pid not in additions and local.get("previewOnly"):
+            row["previewOnly"] = local["previewOnly"]
         if edit:
             row["origin"] = "提供的逐段建议" if pid in additions else "本地规则"
             row["protected"] = {k: list(v.elements()) for k, v in facts(text, protect).items() if v}
@@ -181,7 +193,7 @@ def packets(rows, limit=4000):
         yield batch
 
 
-def prepare(source, out_dir, *, notes=None, protect=(), comments=False):
+def prepare(source, out_dir, *, notes=None, protect=(), comments=False, notes_only=False):
     source = ensure_local_path(source)
     if source.suffix.lower() != ".docx":
         raise ValueError("章节改稿仅支持 DOCX")
@@ -195,13 +207,13 @@ def prepare(source, out_dir, *, notes=None, protect=(), comments=False):
              if "shortSection" in e and unresolved(paragraphs[e["paragraphId"]-1])}
     sections = dict(sorted((sections | short).items()))
     digest = report["sourceSha256"]
-    evidence, additions = author_input(notes, digest, paragraphs, sections)
+    evidence, additions = author_input(notes, digest, paragraphs, sections, notes_only=notes_only)
     doc = Document(io.BytesIO(source.read_bytes()))
     if any(additions.get(i, {}).get("replacementText") for i in short):
         raise ValueError("待补短段仅作核实，请勿提交替换")
-    rows, positions = make_rows(doc, paragraphs, sections, evidence, additions, protect, short)
+    rows, positions = make_rows(doc, paragraphs, sections, evidence, additions, protect, short, notes_only=notes_only)
     files = ["写作自检报告.html", "写作自检报告.pdf", "摘要.json"]
-    index = dict(version=VERSION, sourceSha256=digest, protectTerms=list(protect),
+    index = dict(version=VERSION, sourceSha256=digest, protectTerms=list(protect), notesOnly=notes_only,
                  paragraphIds=list(sections), shortReview=list(short), packetCount=0, evidenceCount=len(evidence),
                  materials=[{k: e[k] for k in ("paragraphId", "claim", "source", "locator")} for e in evidence],
                  pending=[dict(paragraphId=r["paragraphId"], questions=r["questions"]) for r in rows if r["questions"]])
@@ -296,6 +308,7 @@ def main(argv=None):
     p.add_argument("source", type=Path)
     p.add_argument("--out-dir", type=Path, default=Path("report"))
     p.add_argument("--notes", type=Path, help="作者指定的材料摘录和逐段建议 JSON")
+    p.add_argument("--notes-only", action="store_true", help="只展示所提供的拟改，保留本地待核问题，须提交完整通读段号")
     p.add_argument("--protect-terms", dest="protect", nargs="+", default=[])
     p.add_argument("--comments", action="store_true", help="另存批注审阅副本")
     p.set_defaults(run=prepare)

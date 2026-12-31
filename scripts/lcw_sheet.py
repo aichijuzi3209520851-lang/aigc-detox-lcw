@@ -13,6 +13,8 @@ def review_html(rows, review, index):
             f'<b>{len(rows)} 段已检查　·　{suggestions} 段拟改　·　{len(pending)} 段待核实</b>'
             '<p>请核对论断和原始材料。未提议修改的段落保留原文。选择只用于生成计划，另存新稿前还需预检和确认。</p>'
             '<a href="写作自检报告.html">改前逐段报告</a>　<a href="写作自检报告.pdf">打印版 PDF</a>']
+    if index.get("notesOnly"):
+        page.append("<p>独立审阅所提供的意见。未混入本地替换，仍列出待核材料。</p>")
     if "comments" in index:
         skipped = "、".join(map(str, index["comments"]["skipped"])) or "无"
         page.append(f'　<a href="审阅批注.docx">Word 批注副本</a><p>特殊结构未加批注的段号　{skipped}</p>')
@@ -39,6 +41,10 @@ def review_html(rows, review, index):
             page.append(f'<p><small>原文</small>{escape(row["sourceText"])}</p>')
             if action == "suggest":
                 page.append(f'<p class="new"><small>拟改</small>{escape(row["replacementText"])}</p>')
+            for hint in row.get("previewOnly", []):
+                page.append(f'<blockquote><small>第 {int(hint["sentence"])} 句 · 局部预览，不可接受</small>'
+                            + escape(hint["source"]) + '<br>可改为：' + escape(hint["suggestion"])
+                            + '<br>' + escape(hint["reason"]) + '</blockquote>')
             if row["reason"]:
                 page.append(f'<p><small>理由</small>{escape(row["reason"])}</p>')
             values = [v for group in row.get("protected", {}).values() for v in group]

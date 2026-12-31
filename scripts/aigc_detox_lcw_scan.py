@@ -55,7 +55,7 @@ USE_NOTICE = ("本工具仅在本机检查写作风格，提示可能需要复�
               "请阅读全文、核对事实，并由你自己修改；本次检测不会修改原稿；工具不会自动代写文章。另存编辑仅执行你明确批准的具体修改。")
 PRIVACY_NOTICE = ("默认检测不上传文稿、不向维护者发送数据、无遥测。"
                   "报告含原文，请保存在本地；第三方 Agent、浏览器、系统同步及云盘行为不受本工具控制。")
-VERSION = "1.0.0-public-rc8"
+VERSION = "1.0.0-public-rc10-dev1"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
