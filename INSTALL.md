@@ -83,6 +83,28 @@ Agent 先自检，输出本地报告、可核对的段落提示和对应的润�
 
 也可以说“小橘，只出报告，不改稿”或“小橘，对比修改前后的文字和事实变化”。**不用上传论文给维护者；** 若 Agent 本身需要读取文稿或调用云模型，先说明其数据处理方式并取得必要授权。
 
+### rc7 只读诊断与迁移
+
+在实际项目根目录运行 `python -B scripts/lcw_doctor.py` 检查解释器、技能 ID、版本和核心模块。加 `--clients` 后，只核对上表候选目录中的新旧两个技能名称。结果包含本机路径，不要公开发送。文件和依赖正常时 `ok` 为真。若 `otherSources` 非零，先查明哪些入口仍指向另一目录。客户端是否已识别仍要开新会话验证。
+
+Windows 上已用目录联接部署旧版时，可用以下命令预览。请将示例路径替换为实际路径。先运行新版的合成检测，核实目标后加 `-Mode Switch` 切换单个入口。需要回退时使用相同路径与 `-Mode Restore`。该工具只处理与指定来源一致的目录联接，保留旧工程与备份，不动普通目录、陌生来源和同名冲突项。遇到权限错误请停止，勿更改系统安全设置。
+
+```powershell
+./tools/switch_skill.ps1 -SkillsRoot (Join-Path $HOME '.agents\skills') -PreviousSource 'D:\示例\旧版'
+```
+
+多个客户端共用一个旧目录时可批量预览。先在一个客户端实测单次切换，核实新会话识别后，再将其他入口的 `Check` 改为 `Switch`。已切换的客户端不需要重复迁移。
+
+```powershell
+$old = 'D:\示例\旧版'
+foreach ($client in '.agents','.codex','.claude','.dsh','.trae-cn','.zcode','.workbuddy') {
+    $root = Join-Path $HOME "$client\skills"
+    if (Test-Path -LiteralPath (Join-Path $root 'aigc-detox-lcw')) {
+        ./tools/switch_skill.ps1 -SkillsRoot $root -PreviousSource $old -Mode Check
+    }
+}
+```
+
 ### 如何更新或排查
 
 - 复用一个源目录的多个 Agent 可共享更新：确认本地工作树干净、remote 正确后，再由用户明确发起更新，使用 `git pull --ff-only` 并重新验证依赖、合成示例和 Skill 识别。复制安装则须以客户端支持的方式更新副本。不要自动覆盖旧版。

@@ -111,7 +111,10 @@ def test_after_failure_is_nonzero_and_recoverable_without_reedit(tmp_path, monke
             result.update(pdfPath="", pdfError="synthetic PDF failure")
         return result
     monkeypatch.setattr(flow, "detect", fail_pdf)
-    code = edit_main(["apply", str(before), str(plan), "--out", str(after), "--confirmed"])
+    pre = dry_run(before, plan)
+    code = edit_main(["apply", str(before), str(plan), "--out", str(after), "--confirmed",
+                      "--expected-source-sha256", pre["sourceSha256"],
+                      "--expected-plan-sha256", pre["planSha256"]])
     result = json.loads(capsys.readouterr().out)
     assert code != 0 and after.is_file()
     assert result["workflowStatus"] == "INCOMPLETE" and result["stage"].startswith("改后")

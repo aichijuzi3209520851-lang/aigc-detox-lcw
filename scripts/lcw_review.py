@@ -6,7 +6,6 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
-import io
 import re
 import sys
 from collections import Counter, defaultdict
@@ -22,28 +21,26 @@ from aigc_detox_lcw_scan import (  # noqa: E402
     count_chars,
     ensure_local_path,
     PRIVACY_NOTICE,
-    iter_body_paragraph_elements,
-    paragraph_element_text,
     scan_trace_features,
     split_sentences,
 )
+from lcw_document import DocumentSnapshot, extract_docx
 from lcw_io import require_distinct_output
 from lcw_facts import CITATION_RE, difference, facts, quantity_association_warnings
 from lcw_scoring import CONFIG, normalize_style, score_chunks
 from lcw_strategy import semantic_warnings
 
 
-def snapshot(path: Path) -> tuple[list[str], list[str]]:
-    from docx import Document
-    path=ensure_local_path(path)
-    if path.suffix.lower()!=".docx":
+def read_snapshot(path: Path) -> DocumentSnapshot:
+    path = ensure_local_path(path)
+    if path.suffix.lower() != ".docx":
         raise ValueError("复检只支持本地 DOCX 原稿和副本")
-    document=Document(io.BytesIO(path.read_bytes()))
-    def content(include_tables):
-        return [text.strip().replace("\\n"," ") for text in
-             (paragraph_element_text(p) for p in iter_body_paragraph_elements(document,include_tables=include_tables))
-             if text.strip()]
-    return content(False),content(True)
+    return extract_docx(path.read_bytes())
+
+
+def snapshot(path: Path) -> tuple[list[str], list[str]]:
+    doc = read_snapshot(path)
+    return doc.body, list(doc.paragraphs)
 
 
 def aligned(before, after):
@@ -78,8 +75,12 @@ def aligned(before, after):
 def analyze(lines):
     chunks = [chunk_to_dict(c) for c in build_chunks("\n".join(lines))]
     scores = score_chunks(chunks) if chunks else []
+    return analysis_metrics(chunks, scores)
+
+
+def analysis_metrics(chunks, scores):
     per = defaultdict(list)
-    for c, r in zip(chunks, scores):
+    for c, r in zip(chunks, scores, strict=True):
         per[c["paragraphId"] - 1].append((c["charCount"], r["styleScore"]))
 
     def average(parts):
@@ -92,7 +93,7 @@ def analyze(lines):
     cv = [t["sentenceLengthCV"] for t in traces if t["sentenceCount"] >= 4]
     return {
         "scores": values,
-        "style": total,
+        "style": round(total, 6) if total is not None else None,
         "lengths": all_lengths,
         "cv": round(sum(cv) / len(cv), 3) if cv else None,
         "risk": sum(t["riskHitCount"] for t in traces),
@@ -104,11 +105,55 @@ def analyze(lines):
     }
 
 
-def compare(before, after, protect=(), *, all_before=None, all_after=None):
+def _table_changes(original, rewritten, left, right):
+    """Compare matching cell locations independently of prose sequence alignment."""
+    def keyed(positions):
+        # Unknown row/column coordinates use the extraction ordinal as fallback.
+        return {(pos if pos[0] is not None else (*pos, i)): i
+                for i, pos in positions.items()}
+
+    a, b = keyed(left), keyed(right)
+    rows = []
+    for key in dict.fromkeys((*a, *b)):
+        i, j = a.get(key), b.get(key)
+        old = original[i] if i is not None else ""
+        new = rewritten[j] if j is not None else ""
+        if old != new:
+            table, row, column, paragraph = key[:4]
+            rows.append({"table": table, "row": row, "column": column, "paragraph": paragraph,
+                         "beforeId": i+1 if i is not None else None,
+                         "afterId": j+1 if j is not None else None,
+                         "semanticWarnings": semantic_warnings(old, new)})
+    return rows
+
+
+def _extra_positions(body, lines):
+    # Legacy compare(..., all_before=...) callers do not supply XML coordinates.
+    positions = {}
+    cursor = 0
+    for i, line in enumerate(lines):
+        if cursor < len(body) and line == body[cursor]:
+            cursor += 1
+        else:
+            positions[i] = (None, None, None, len(positions) + 1)
+    return positions
+
+
+def compare_snapshots(left, right, protect=(), *, metrics=None):
+    return compare(left.body, right.body, protect,
+                   all_before=left.paragraphs, all_after=right.paragraphs,
+                   positions=(left.table_positions, right.table_positions), metrics=metrics)
+
+
+def compare(before, after, protect=(), *, all_before=None, all_after=None,
+            positions=None, metrics=None):
     original = before if all_before is None else all_before
     rewritten = after if all_after is None else all_after
     changes = difference("\n".join(original), "\n".join(rewritten), protect)
-    a, b = analyze(before), analyze(after)
+    a, b = metrics if metrics is not None else (analyze(before), analyze(after))
+    if positions is None:
+        positions = _extra_positions(before, original), _extra_positions(after, rewritten)
+    table_changes = _table_changes(original, rewritten, *positions)
     rows = []
     regression = flattened = False
     for i, j in aligned(before, after):
@@ -168,6 +213,8 @@ def compare(before, after, protect=(), *, all_before=None, all_after=None):
     report = {
         "paragraphs": {"before": len(before), "after": len(after)},
         "alignment": rows,
+        "tableChanges": table_changes,
+        "semanticWarningCount": sum(len(row["semanticWarnings"]) for row in (*rows, *table_changes)),
         "chars": {"before": sum(map(count_chars, before)), "after": sum(map(count_chars, after))},
         "facts": changes,
         "quantityAssociationWarnings": associations,
@@ -204,8 +251,10 @@ def verdict_of(report):
         issues.append("识别到受保护内容跨段位置变化，需核对关联")
     if report.get("quantityAssociationWarnings"):
         issues.append("对象与数值的对应关系可能变了，请人工核对")
-    if any(row.get("semanticWarnings") for row in report["alignment"]):
-        issues.append("否定、方向、确定性或条件等表达线索有变化，请逐段核实含义")
+    if report.get("tableChanges"):
+        issues.append("表格文字或位置有变化，请按单元格核对")
+    if report.get("semanticWarningCount") or any(row.get("semanticWarnings") for row in report["alignment"]):
+        issues.append("否定、方向、确定性、条件或引文归属等表达线索有变化，请逐段核实含义")
     if any(row["beforeId"] is not None and row["afterId"] is None for row in report["alignment"]):
         issues.append("原文段落减少，请核对是否遗漏信息")
     if any(row["beforeId"] is None and row["afterId"] is not None for row in report["alignment"]):
@@ -239,9 +288,7 @@ def main(argv=None):
         before,after=map(ensure_local_path,(args.before,args.after))
         out=ensure_local_path(args.json_path) if args.json_path else None
         require_distinct_output(out,before,after,fresh=True)
-        before_body,before_all=snapshot(before)
-        after_body,after_all=snapshot(after)
-        report=compare(before_body,after_body,args.protect_terms,all_before=before_all,all_after=after_all)
+        report = compare_snapshots(read_snapshot(before), read_snapshot(after), args.protect_terms)
         verdict,problems=verdict_of(report)
         report.update(verdict=verdict,problems=problems,
             note="提示分前后变化仅为本地观察；不要求下降，不判断文章优劣。人工审阅是最终步骤。")
@@ -252,6 +299,8 @@ def main(argv=None):
         # Print useful status only; fact details and locations remain in optional local JSON.
         print(json.dumps({"verdict":verdict,"notes":problems,"styleObservation":report["style"],
                           "factsChanged":any(v for k,v in report["facts"].items() if isinstance(v,list)),
+                          "semanticWarningCount":report["semanticWarningCount"],
+                          "tableChangeCount":len(report["tableChanges"]),
                           "quantityAssociationWarningCount":len(report["quantityAssociationWarnings"]),
                           "jsonPath":str(out) if out else None,"note":report["note"]},ensure_ascii=False,indent=2))
         return {"REVIEW":0,"CHECK":1,"FACT_CHANGE":2}[verdict]

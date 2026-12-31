@@ -12,3 +12,6 @@
 *.cmd -text
 *.docx binary
 *.png binary
+LICENSE text eol=lf
+*.yml text eol=lf
+*.ps1 text eol=lf

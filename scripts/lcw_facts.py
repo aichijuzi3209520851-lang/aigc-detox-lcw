@@ -22,8 +22,15 @@ _UNITS = ("百分点 微克 毫克 千克 公斤 克 千米 公里 厘米 毫米
 QUANTITY_RE = re.compile("(" + NUMBER + r")\s*(" +
                          "|".join(re.escape(u) for u in sorted(_UNITS, key=len, reverse=True)) +
                          r")(?![A-Za-zµμ])")
+
+
 def normalized_number(value):
     return value.replace(",", "").replace("−", "-")
+
+
+def _quantity(number, unit):
+    return normalized_number(number) + unit.replace("％", "%").replace("℃", "°C").replace("μ", "µ")
+
 
 MODEL_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:Qwen|Llama|LLaMA|Mistral|Kimi|ChatGLM|DeepSeek|GLM|Claude|Gemini|BERT|GPT|"
@@ -55,8 +62,7 @@ def facts(text, protect=()):
     body = PAREN_RE.sub(author_year, body)
     body = NARRATIVE_RE.sub(author_year, body)
     numbers = Counter(normalized_number(n) for n in NUMBER_RE.findall(body))
-    quantities = Counter(normalized_number(n) + u.replace("％", "%").replace("℃", "°C").replace("μ", "µ")
-                         for n, u in QUANTITY_RE.findall(body))
+    quantities = Counter(_quantity(n, u) for n, u in QUANTITY_RE.findall(body))
     models = Counter(MODEL_RE.findall(body))
     for term in set(protect):
         if term and term in text:
@@ -75,39 +81,64 @@ def difference(before, after, protect=()):
     return diff
 
 
-# Match only stable, unique clause contexts containing one recognized quantity.
-# Counts alone cannot distinguish a swap. This intentionally avoids guessing
-# subjects, resolving pronouns, or asserting semantic equivalence.
-_CLAUSE_RE = re.compile(r"[，。；！？、;!?]|\.(?!\d)|,(?!\d)|\n")
+# Keep decimal numbers, thousands groups and list items in one clause. The
+# semantic checks use the same boundary so their clause numbers agree.
+CLAUSE_BOUNDARY = re.compile(r"[，。；！？;!?\n]|[,.](?!\d)")
+
+
+def _parallel_quantities(clause):
+    """Slots under a stable 'respectively' cue. Never infer the subject names."""
+    if "分别" not in clause:
+        return []
+    matches = list(QUANTITY_RE.finditer(clause))
+    if len(matches) != 2:
+        return []
+    first, second = matches
+    prefix = re.sub(r"\s+", "", clause[:first.start()])
+    join = clause[first.end():second.start()].strip()
+    if not re.search(r"(?<=.)分别(?:为|是|达到|约为|测得|为约|为：|为:)?$", prefix):
+        return []
+    if join not in ("和", "与", "及", "、"):
+        return []
+    suffix = re.sub(r"\s+", "", clause[second.end():])
+    return [((prefix, suffix, slot), _quantity(*match.groups()))
+            for slot, match in enumerate(matches, 1)]
+
+
+def _quantity_contexts(text):
+    body = NARRATIVE_RE.sub(" ", PAREN_RE.sub(" ", CITATION_RE.sub(" ", text)))
+    found = {}
+    for ordinal, clause in enumerate(CLAUSE_BOUNDARY.split(body), 1):
+        parallel = _parallel_quantities(clause)
+        if parallel:
+            for key, value in parallel:
+                found.setdefault(key, []).append((ordinal, value))
+            continue
+        # An enumeration may also consist of separate subject/value pairs.
+        for item in clause.split("、"):
+            matches = list(QUANTITY_RE.finditer(item))
+            if len(matches) != 1:
+                continue
+            m = matches[0]
+            prefix = re.sub(r"\s+", "", item[:m.start()])
+            suffix = re.sub(r"\s+", "", item[m.end():])
+            if len(prefix) < 2 or not any(c.isalpha() for c in prefix):
+                continue
+            found.setdefault((prefix, suffix), []).append((ordinal, _quantity(*m.groups())))
+    return {k: v[0] for k, v in found.items() if len(v) == 1}
 
 
 def quantity_association_warnings(before, after):
     if before == after:
         return []
-    def contexts(text):
-        body = NARRATIVE_RE.sub(" ", PAREN_RE.sub(" ", CITATION_RE.sub(" ", text)))
-        found = {}
-        for ordinal, clause in enumerate(_CLAUSE_RE.split(body), 1):
-            matches = list(QUANTITY_RE.finditer(clause))
-            if len(matches) != 1:
-                continue
-            m = matches[0]
-            prefix = re.sub(r"\s+", "", clause[:m.start()])
-            suffix = re.sub(r"\s+", "", clause[m.end():])
-            if len(prefix) < 2 or not any(c.isalpha() for c in prefix):
-                continue
-            anchor = (prefix, suffix)
-            quantity = normalized_number(m[1]) + m[2].replace("％", "%").replace("℃", "°C").replace("μ", "µ")
-            found.setdefault(anchor, []).append((ordinal, quantity))
-        return {k: v[0] for k, v in found.items() if len(v) == 1}
-
-    old, new = contexts(before), contexts(after)
-    shared = old.keys() & new.keys()
+    old, new = _quantity_contexts(before), _quantity_contexts(after)
     # Only flag a redistribution among stable contexts when the same quantities
     # are retained within those contexts; ordinary changed values are handled
     # by the existing occurrence audit.
-    changed = sorted((k for k in shared if old[k][1] != new[k][1]), key=lambda k: old[k][0])
+    changed = [k for k in old if k in new and old[k][1] != new[k][1]]
     if len(changed) < 2 or Counter(old[k][1] for k in changed) != Counter(new[k][1] for k in changed):
         return []
     return [{"beforeClause": old[k][0], "afterClause": new[k][0],
-             "beforeQuantity": old[k][1], "afterQuantity": new[k][1]} for k in changed]
+             "beforeQuantity": old[k][1], "afterQuantity": new[k][1],
+             **({"beforeSlot": k[2], "afterSlot": k[2]} if len(k) == 3 else {})}
+            for k in changed]

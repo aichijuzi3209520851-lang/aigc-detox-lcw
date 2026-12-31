@@ -8,13 +8,9 @@ Only the explicitly selected document is opened for analysis.
 from __future__ import annotations
 
 import argparse
-import html
 import hashlib
-import io
-import stat
 import json
 import math
-import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
@@ -28,6 +24,16 @@ if str(Path(__file__).resolve().parent) not in sys.path:
 
 from lcw_scoring import CONFIG, language_info, normalize_style, score_chunks
 from lcw_strategy import recommend, LABELS, VERSION as STRATEGY_VERSION
+
+from lcw_document import (
+    DocumentSnapshot, count_chars, ensure_local_path, extract_docx, read_docx_text,
+    iter_body_paragraph_elements, paragraph_element_text, paragraph_units, w_tag,
+    W_NS, MC_FALLBACK, owning_paragraph,
+)
+from lcw_html import (
+    DETECTION_SCOPE, REPORT_NOTICE, REPORT_PRIVACY, local_html, percent,
+    section_name, report_reason,
+)
 
 SectionType = Literal[
     "abstract",
@@ -44,17 +50,12 @@ Sensitivity = Literal["high", "medium", "low"]
 
 MAX_CHARS_PER_CHUNK = CONFIG['max_chars']
 REPORT_FRAGMENT_MIN_CHARS = CONFIG['min_fragment']
-DETECTION_SCOPE = "本公开版仅用本地规则检查写作特征；中文学术文本为主，英文和短文本证据有限。风格分不等于 AI 生成概率。"
 USE_NOTICE = ("本工具仅在本机检查写作风格，提示可能需要复核的部分；不是作者身份鉴定，"
               "低分不证明人工写作，高分不证明 AI 写作；不认定学术不端，不担保检测、学业或其他结果。"
               "请阅读全文、核对事实，并由你自己修改；本次检测不会修改原稿；工具不会自动代写文章。另存编辑仅执行你明确批准的具体修改。")
 PRIVACY_NOTICE = ("默认检测不上传文稿、不向维护者发送数据、无遥测。"
                   "报告含原文，请保存在本地；第三方 Agent、浏览器、系统同步及云盘行为不受本工具控制。")
-REPORT_NOTICE = ("风格提示不是来源判断：低分不证明人工写作，高分不证明 AI 写作，不担保检测或学业结果。"
-                 "请阅读全文、核实事实、自主判断与修改；本次检测不改原稿，不自动代写。")
-REPORT_PRIVACY = ("默认检测不上传、不向维护者发数据、无遥测。报告含原文，请妥善保存；"
-                  "第三方 Agent、浏览器、同步盘的行为不受本工具控制。")
-VERSION = "1.0.0-public-rc6"
+VERSION = "1.0.0-public-rc7"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -227,10 +228,6 @@ def unique_limited(values: Iterable[str], limit: int = 8) -> list[str]:
         if len(out) >= limit:
             break
     return out
-
-
-def count_chars(text: str) -> int:
-    return len(re.sub(r"\s+", "", text or ""))
 
 
 def normalize_paragraphs(text: str) -> list[str]:
@@ -697,97 +694,6 @@ def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK, *, adaptive: b
     return chunks
 
 
-W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
-MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
-
-
-def w_tag(name: str) -> str:
-    return f"{{{W_NS}}}{name}"
-
-
-def owning_paragraph(element: Any) -> Any:
-    parent = element.getparent()
-    while parent is not None and parent.tag != w_tag("p"):
-        parent = parent.getparent()
-    return parent
-
-
-def paragraph_units(paragraph_element: Any) -> list[tuple[str, Any, int]]:
-    """Visible characters of one paragraph as (char, element, offset).
-
-    Shared by the scanner and the rewriter so both see exactly the same text. Unlike
-    python-docx's ``Paragraph.text`` this also covers runs inside tracked insertions,
-    smart tags, simple fields and inline content controls, and it never mixes in text
-    from a text box anchored inside the paragraph.
-    """
-    units: list[tuple[str, Any, int]] = []
-    for element in paragraph_element.iter(w_tag("t"), w_tag("tab"), w_tag("br"), w_tag("cr"), w_tag("noBreakHyphen")):
-        if owning_paragraph(element) is not paragraph_element:
-            continue
-        if any(a.tag in (MC_FALLBACK, w_tag("del"), w_tag("moveFrom")) for a in element.iterancestors()):
-            continue
-        if element.tag == w_tag("t"):
-            for offset, char in enumerate(element.text or ""):
-                units.append((char, element, offset))
-        elif element.getparent() is not None and element.getparent().tag == w_tag("r"):
-            # w:tab can also be a tab-stop definition under w:pPr/w:tabs; only run content counts.
-            char = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}[element.tag.rsplit("}", 1)[1]]
-            units.append((char, element, -1))
-    return units
-
-
-def paragraph_element_text(paragraph_element: Any) -> str:
-    return "".join(char for char, _element, _offset in paragraph_units(paragraph_element))
-
-
-def iter_body_paragraph_elements(document: Any, include_tables: bool = True) -> Iterable[Any]:
-    """Every body paragraph in document order: top level, content controls, tables, text boxes.
-
-    Fallback copies of text boxes (mc:Fallback) are skipped so their text is not seen twice.
-    """
-    for paragraph_element in document.element.body.iter(w_tag("p")):
-        ancestor = paragraph_element.getparent()
-        skip = False
-        while ancestor is not None:
-            if ancestor.tag in (MC_FALLBACK, w_tag("del"), w_tag("moveFrom")) or (not include_tables and ancestor.tag == w_tag("tbl")):
-                skip = True
-                break
-            ancestor = ancestor.getparent()
-        if not skip:
-            yield paragraph_element
-
-
-def read_docx_text(data: bytes, include_tables: bool = False) -> tuple[str, dict[str, Any]]:
-    try:
-        from docx import Document  # type: ignore
-    except Exception as exc:  # pragma: no cover - depends on optional package
-        raise RuntimeError("python-docx is required for reading DOCX files: python -m pip install python-docx") from exc
-
-    document = Document(io.BytesIO(data))
-    # Keep document order. Tables are structured data rather than prose, so they are skipped
-    # by default instead of being appended after the references as before.
-    lines = []
-    excluded_table_chars = excluded_table_paragraphs = 0
-    for p in iter_body_paragraph_elements(document, include_tables=True):
-        text = paragraph_element_text(p).strip().replace("\n", " ")
-        if not text:
-            continue
-        if not include_tables and any(a.tag == w_tag("tbl") for a in p.iterancestors()):
-            excluded_table_chars += count_chars(text)
-            excluded_table_paragraphs += 1
-        else:
-            lines.append(text)
-    props = document.core_properties
-    metadata = {
-        "title": (props.title or "").strip(),
-        "author": (props.author or "").strip(),
-        "subject": (props.subject or "").strip(),
-        "excludedTableChars": excluded_table_chars,
-        "excludedTableParagraphs": excluded_table_paragraphs,
-    }
-    return "\n".join(lines), metadata
-
-
 def is_probable_document_title(text: str) -> bool:
     normalized = re.sub(r"\s+", " ", text or "").strip()
     compact = re.sub(r"\s+", "", normalized)
@@ -829,13 +735,26 @@ def scan_docx(
     max_chars: int = MAX_CHARS_PER_CHUNK,
     include_tables: bool = False,
 ) -> dict[str, Any]:
+    scan, _ = _scan_source(path, title, author, max_chars, include_tables)
+    return scan
+
+
+def _scan_source(
+    path: Path,
+    title: str | None = None,
+    author: str | None = None,
+    max_chars: int = MAX_CHARS_PER_CHUNK,
+    include_tables: bool = False,
+) -> tuple[dict[str, Any], DocumentSnapshot | None]:
     path=ensure_local_path(path)
     # Read the selected file once. Both analysis and hash describe the same bytes.
     raw = path.read_bytes()
+    document = None
     if path.suffix.lower() in (".txt", ".md"):
         text, metadata = raw.decode("utf-8-sig"), {}
     elif path.suffix.lower() == ".docx":
-        text, metadata = read_docx_text(raw, include_tables=include_tables)
+        document = extract_docx(raw)
+        text, metadata = document.view(include_tables)
     else:
         raise ValueError("仅支持 DOCX、UTF-8 TXT 或 Markdown 文件")
     chunks = build_chunks(text, max_chars=max_chars)
@@ -880,7 +799,7 @@ def scan_docx(
         "chunking": {"maxCharsPerChunk": max_chars, "minReportChars": REPORT_FRAGMENT_MIN_CHARS,
                      "longParagraph": CONFIG["long_paragraph"], "windowMax": CONFIG["window_max"]},
         "chunks": [chunk_to_dict(chunk) for chunk in chunks],
-    }
+    }, document
 
 
 def chunk_to_dict(chunk: Chunk) -> dict[str, Any]:
@@ -892,22 +811,6 @@ def write_json(path: Path, data: Any) -> None:
     with path.open("x", encoding="utf-8", newline="\n") as handle:
         json.dump(data, handle, ensure_ascii=False, indent=2, allow_nan=False)
         handle.write("\n")
-
-
-def section_name(c: dict) -> str:
-    return c.get("sectionTitle") or {"abstract":"摘要", "conclusion":"结论"}.get(c["sectionType"], "正文")
-
-
-def report_reason(result: Result) -> str:
-    reason = result.reason.strip()
-    signals = [signal.strip() for signal in result.signals if signal.strip()]
-    if not signals:
-        return reason
-    return f"{reason} 信号：{'、'.join(signals)}" if reason else f"信号：{'、'.join(signals)}"
-
-
-def percent(value: float) -> str:
-    return f"{round(max(0.0, min(1.0, value)) * 1000) / 10:.1f}%"
 
 
 def cjk_font_candidates() -> list[str]:
@@ -926,92 +829,6 @@ def cjk_font_candidates() -> list[str]:
     return [candidate for candidate in candidates if candidate and Path(candidate).exists()]
 
 
-def local_html(scan: dict, rows: list[dict], summary: dict) -> str:
-    esc = html.escape
-    title = esc(scan["documentTitle"])
-    info = summary["languageInfo"]
-    evidence_scope_info = summary["evidenceScope"]
-    scope_reasons = "；".join(evidence_scope_info["reasons"])
-    labels = {"low": "低", "medium": "中", "high": "高"}
-    bars, cards = [], []
-    for row in rows:
-        c, r = row["chunk"], row["result"]
-        color = r.sensitivity
-        anchor = c["chunkId"]
-        loc = f'{esc(section_name(c))} · 第 {c["paragraphId"]} 段 · 字符 {c["start"]+1}–{c["end"]}'
-        bars.append(f'<a class="{color}" href="#{anchor}" title="{loc}" style="flex:{c["charCount"]}"></a>')
-        plan = row["strategy"]
-        primary = plan["primary"]
-        evidence = "、".join(primary["evidence"]) or "无明确线索"
-        secondary = plan["secondary"]
-        extra = ("<small>辅助策略：" + esc(secondary["label"] + "：" + secondary["action"] +
-                 " 核对：" + secondary["verify"]) + "</small>") if secondary else ""
-        counts = plan["protectedCounts"]
-        protected = "、".join(f"{label} {counts[key]} 项" for key,label in
-                    (("numbers","数字"),("quantities","数值单位"),("citations","引用"),("models","术语型号")))
-        cards.append(f"""<article id="{anchor}" class="{color}">
-<header><b>{labels[color]}提示 · {100*r.styleScore:.1f} 分</b> {loc}</header>
-<p>{esc(row["text"])}</p><small>{esc(report_reason(r))}</small>
-<details class="strategy" {"open" if plan["decision"] == "targeted_review" else ""}><summary>润色建议 · {esc(primary["label"])}</summary>
-<small>依据：{esc(evidence)}</small><small>{esc(primary["action"])}</small>
-<small>修改后核查：{esc(primary["verify"])}</small>{extra}
-<small>识别到的保护项（按出现次数）：{esc(protected)}。{esc(plan["guard"])}</small></details></article>""")
-    sections = "".join(f'<div>{esc(name)} · {sec["styleScore"]*100:.1f} 分 · {sec["chars"]} 字符</div>'
-                       for name, sec in summary["sections"].items())
-    counts = summary["riskChars"]
-    strategy_overview = " · ".join(f"{LABELS[k]} {v} 段" for k,v in summary["strategyCounts"].items() if v)
-    coverage = summary["coverage"]
-    excluded_rows = "".join(f'<tr><td>{e["paragraphId"]}</td><td>{e["excludedChars"]}</td><td>{esc(e["reason"])}</td></tr>'
-                            for e in coverage["excludedSections"])
-    coverage_details = (
-        f'<div><b>检测范围：{coverage["analyzedChars"]:,} / {coverage["extractedChars"]:,} 字符（{percent(coverage["coverageRatio"])}）</b></div>'
-        f'<small>未纳入 {coverage["excludedChars"]:,} 字符，其中表格 {coverage["excludedTableChars"]:,}。未检测不等于低提示。{esc(coverage["scope"])}</small>'
-        + ('<details><summary>查看未纳入的段落编号及字符数</summary><table><thead><tr><th>段号</th><th>未纳入字符</th><th>原因</th></tr></thead><tbody>'
-           + excluded_rows + '</tbody></table></details>' if excluded_rows else '')
-    )
-    notes = {"insufficient_text":"可分析文字不足，仅供逐段检查。", "short":"短文本，结果容易波动。", "normal":""}
-    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{title} · 橘子中文写作自检</title><style>
-*{{box-sizing:border-box}} body{{margin:0;background:#f3f5f6;color:#172d33;font:16px/1.7 'Microsoft YaHei',sans-serif}}
-main{{width:min(94%,940px);margin:36px auto 80px}} h1{{font-size:clamp(22px,4vw,34px);line-height:1.4;margin:8px 0 12px;overflow-wrap:anywhere}}
-small,aside{{display:block;color:#51676e;font-size:14px}} .panel,article{{background:white;border:1px solid #dbe2e4;border-radius:10px;padding:20px;margin:12px 0}}
-nav{{overflow-x:auto}}.metrics{{display:flex;justify-content:space-between;flex-wrap:wrap;gap:14px;margin-bottom:16px}}
-strong{{font-size:27px;display:block;font-variant-numeric:tabular-nums}}
-nav{{display:flex;gap:2px;height:16px;margin:14px 0}}nav a{{background:var(--line);min-width:1px}}
-nav a:hover,article:target{{outline:2px solid #156795}}article{{border-left:5px solid var(--line);scroll-margin-top:12px}}
-.low{{--line:#208161;--tint:#eef9f3}}.medium{{--line:#a0650b;--tint:#fff7e5}}.high{{--line:#bd3737;--tint:#fff1ef}}
-b{{color:var(--line);padding-right:12px}}p{{background:var(--tint);padding:12px;overflow-wrap:anywhere;white-space:pre-wrap;margin:12px 0}}
-button{{border:1px solid #b5c4c7;background:#fff;color:#284b55;border-radius:5px;padding:7px 12px;margin:6px 3px;cursor:pointer}}
-button[aria-pressed=true]{{color:#fff;background:#204f5c}}header{{font-size:14px}}summary{{cursor:pointer}}table{{border-collapse:collapse;width:100%;font-size:14px}}td,th{{border:1px solid #dbe2e4;padding:6px;text-align:left}}.strategy{{background:#f5f8fc;border:1px solid #dce4ef;border-radius:6px;padding:10px;margin-top:10px}}.strategy summary{{font-weight:bold;color:#284b55}}
-@media print{{main{{width:100%;margin:0}}article,article[hidden]{{display:block;break-inside:avoid}}button{{display:none}}body{{background:white}}}}
-</style><main><aside>橘子中文写作自检　·　规则提示 · 离线检测　·　{esc(scan["createdAt"][:10])}</aside>
-<h1>{title}</h1><aside>{summary["totalChars"]:,} 个正文字符　·　{summary["paragraphCount"]} 个正文段落　·　{summary["fragmentCount"]} 个片段</aside>
-<section class="panel"><div><b>{esc(evidence_scope_info["label"])}</b></div><small>{esc(scope_reasons)}</small><div class="metrics"><div>纳入正文风格提示分（仅参考）<strong>{summary["styleScore"]*100:.1f} / 100</strong></div>
-<div>高提示字符占比<strong>{percent(counts["high"]/summary["totalChars"])}</strong></div>
-<div>中提示字符占比<strong>{percent(counts["medium"]/summary["totalChars"])}</strong></div>
-<div>低提示字符占比<strong>{percent(summary["remainingRatio"])}</strong></div></div>
-<div><b>请自行阅读全文、核对事实并自主修改</b></div><small>{esc(REPORT_NOTICE)}</small><small>{esc(REPORT_PRIVACY)}</small><small>{notes[info["lengthStatus"]]}{DETECTION_SCOPE}</small>
-{coverage_details}
-<small>按非空白字符加权。中提示从 {CONFIG["medium"]*100:g} 分起，高提示从 {CONFIG["high"]*100:g} 分起。颜色仅表示本地风格特征提示，不代表文字创作来源。</small>
-<small>润色策略（主策略分布，仅供人工复核）：{esc(strategy_overview)}。</small>
-<nav aria-label="按原文顺序，点击定位片段">{"".join(bars)}</nav><details><summary>章节分数与统计范围</summary>
-{sections}<small>段号按非空段落编号，包含标题。{"含表格" if scan.get("includeTables") else "默认不计表格"}，不计参考文献及其后内容与不足 {REPORT_FRAGMENT_MIN_CHARS} 字符的短段。</small></details></section>
-<div id="choices"><button data-mode="all" aria-pressed="true">全部</button><button data-mode="high">高提示</button><button data-mode="medium">中提示</button><button data-mode="low">低提示</button> <small id="status" role="status"></small></div>
-{"".join(cards)}<aside>本工具只提供本地写作特征提示；没有身份认定或结果担保，也不会自动代写、自动编辑或自动送检。</aside>
-</main><script>
-function show(mode) {{
- let n=0;
- for(const el of document.querySelectorAll("article")){{el.hidden=mode!=="all"&&!el.classList.contains(mode); if(!el.hidden)n++}}
- for(const b of document.querySelectorAll("button"))b.setAttribute("aria-pressed",b.dataset.mode===mode);
- document.getElementById("status").textContent="显示 "+n+" 个片段";
-}}
-for(const b of document.querySelectorAll("button"))b.onclick=()=>show(b.dataset.mode);
-document.querySelector("nav").onclick=()=>show("all");
-</script></html>"""
-
-
 def force_utf8_stdout() -> None:
     """Windows 控制台默认 GBK，中文报告会变乱码。"""
     for stream in (sys.stdout, sys.stderr):
@@ -1019,30 +836,6 @@ def force_utf8_stdout() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
         except Exception:
             pass
-
-
-def ensure_local_path(path: Path) -> Path:
-    """Reject UNC/network drives and existing symlink/reparse paths.
-
-    This does not control OS sync, external agents or every filesystem driver.
-    """
-    expanded = path.expanduser()
-    if os.name == "nt" and str(expanded).startswith(("\\\\", "//")):
-        raise ValueError("请先将文稿复制到本机磁盘；不支持网络共享路径")
-    absolute = Path(os.path.abspath(expanded))
-    if os.name == "nt":
-        import ctypes
-        if ctypes.windll.kernel32.GetDriveTypeW(str(absolute.anchor)) not in (2, 3, 5, 6):
-            raise ValueError("不支持网络磁盘；请使用本机目录")
-    # Walk from root downward: don't follow an existing link in a parent.
-    for candidate in (*reversed(absolute.parents), absolute):
-        try:
-            info = candidate.lstat()
-        except FileNotFoundError:
-            continue
-        if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise ValueError("为避免通过重定向或同步占位文件访问非本地数据，请使用普通本机文件夹")
-    return absolute
 
 
 def evidence_scope(language: dict, coverage: dict) -> dict:
@@ -1107,15 +900,30 @@ def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
                  "notice":USE_NOTICE,"privacy":PRIVACY_NOTICE}
 
 
+@dataclass(frozen=True)
+class Analysis:
+    document: DocumentSnapshot | None
+    chunks: list[dict]
+    scores: list[dict]
+
+
 def detect(path: Path, out_dir: Path, include_tables=False):
+    result, _ = detect_with_analysis(path, out_dir, include_tables)
+    return result
+
+
+def detect_with_analysis(path: Path, out_dir: Path, include_tables=False):
+    """Return the persisted report and its in-memory inputs separately."""
+
     path=ensure_local_path(path)
     out=ensure_local_path(out_dir)
     if path.suffix.lower() not in (".docx",".txt",".md") or not path.is_file():
         raise ValueError("请选择存在的 DOCX、UTF-8 TXT 或 Markdown 本机文件")
     if out.exists() and not out.is_dir():
         raise ValueError("输出位置必须是目录")
-    scan=scan_docx(path,include_tables=include_tables)
-    rows,summary=summarize_local(scan,score_chunks(scan["chunks"]))
+    scan, document = _scan_source(path, include_tables=include_tables)
+    analysis = Analysis(document, scan["chunks"], score_chunks(scan["chunks"]))
+    rows, summary = summarize_local(scan, analysis.scores)
     folder=out/datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     # Each run creates a fresh report folder; never overwrite existing input/output.
     folder.mkdir(parents=True,exist_ok=False)
@@ -1139,7 +947,7 @@ def detect(path: Path, out_dir: Path, include_tables=False):
     output=summary | {"htmlPath":str(html_path),"pdfPath":str(pdf_path) if pdf_path else "",
                       "pdfError":pdf_error,"summaryPath":str(summary_path)}
     write_json(summary_path,output)
-    return output
+    return output, analysis
 
 
 def main(argv=None):

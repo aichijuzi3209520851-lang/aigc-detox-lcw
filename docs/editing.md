@@ -6,7 +6,7 @@
 
 工具不内置语言模型，也不自动生成替换。先阅读改前报告中的实际表达线索和 [润色策略指南](润色策略指南.md)，仅处理经作者判断确有问题的内容。你可以自己拟定，或在机构允许且你已经知晓第三方的数据政策后，请有授权的助手提供具体建议。每项建议应由你核对是否保留事实、原意和论证，而不是为了改变检测分数。
 
-在本机新建 UTF-8 的 `修改计划.json`，记录**已经由你确认**的原句和拟替换文字：
+在本机新建 UTF-8 的 `修改计划.json`，记录候选原句和拟替换文字，完整预检后再集中确认：
 
 ```json
 [
@@ -25,7 +25,10 @@
 在项目根目录运行：
 
 ```powershell
-python -B scripts/lcw_edit.py dry-run "原稿.docx" "修改计划.json"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$pre = python -B scripts/lcw_edit.py dry-run "原稿.docx" "修改计划.json" --track-changes --out-json "预检.json" | ConvertFrom-Json
+$pre | ConvertTo-Json -Depth 12
+if ($LASTEXITCODE -ne 0 -or -not $pre.preflightSha256) { throw '请先检查预检结果' }
 ```
 
 核对每条预检结果。任一替换不能匹配、定位有冲突、涉及 Word 管理内容或检测到事实变化时，应用阶段会拒绝整个计划，不输出部分改稿。请先解决问题再重新预检。若提示 `protected_word_structure`，说明修改触及自动域、超链接、上下标、已有修订、脚注等结构。缩小替换为普通文字，或由作者在 Word 中处理该结构；同段其他普通文字仍可编辑。必要时使用 `--protect-terms` 自定义需要保留的术语，或 `--out-json` 将预检结果另存本地文件。预检通过不代表语义正确，也不代表用户已经授权应用。新增 `semanticWarnings` 仅提示否定、确定性、增减、适用条件、因果与相关等词语线索出现次数的变化；须结合完整原文人工核实，既不是语义等价证明，也不是新的自动阻断规则。rc6 的 `quantityAssociationWarnings` 识别同段、上下文唯一匹配的单数值分句之间可能发生的数值交换，列出分句号和改前改后数值。它不自动阻断修改、不自动更正，不证明语义等价；应由作者逐项明确核对。重复或改写幅度较大的上下文、跨分句指代等仍可能漏报。预检会给出 `sourceSha256` 与 `planSha256`：这两个文件指纹用于核实之后执行的仍是刚才审过的原稿与计划。
@@ -34,11 +37,19 @@ python -B scripts/lcw_edit.py dry-run "原稿.docx" "修改计划.json"
 
 只有作者真正确认了具体计划，才执行：
 
+保留预检时的 PowerShell 会话和 `$pre`。向作者展示拟修改内容、位置和全部提醒，确认后使用原先保存的摘要。若记录已过期或会话丢失，请重新预检、确认。执行后核实 `preflightVerified` 和 `preflightPinned` 均为真。
+
 ```powershell
-python -B scripts/lcw_edit.py apply "原稿.docx" "修改计划.json" --out "修改后-待复核.docx" --confirmed --track-changes
+python -B scripts/lcw_edit.py apply "原稿.docx" "修改计划.json" --out "修改后-待复核.docx" --confirmed --track-changes --preflight "预检.json" --expected-preflight-sha256 $pre.preflightSha256
 ```
 
-`--confirmed` 是执行确认标记，不代替用户对修改内容的实际同意。输出必须是一个新的 Word 文件名。对于由助手协助执行的修改，建议把预检中的两个指纹分别传给 `--expected-source-sha256` 与 `--expected-plan-sha256`，把用户批准内容与实际执行文件绑定；一旦有变化，重新预检并重新确认。可选 `--track-changes` 保留 Word 修订痕迹以便审阅；若不需要修订痕迹，可不传此参数。先核对执行结果与实际输出文件；若任何一项预检不通过，不应生成部分修改稿。
+`--confirmed` 是执行确认标记，不代替用户对修改内容的实际同意。输出必须是一个新的 Word 文件名。新版 CLI 要求传入上一步生成的预检记录。两步保持相同的修订开关及保护词。需要不带修订的副本时，两步均去掉 `--track-changes`。预检记录按新文件保存，不覆盖旧记录。记录只能校验内容和执行选项，作者确认仍须在应用前取得。
+
+### 旧命令迁移
+
+仅传 `--confirmed` 或只传一个指纹会被拒绝。旧自动化程序暂可同时传入 `--expected-source-sha256` 和 `--expected-plan-sha256` 校验两个旧文件。该方式不能验证保护词与修订开关，建议迁移到 `--preflight`。正常交付时核对 `preflightVerified`。直接 Python 调用由调用方负责确认，不应把内部函数作为免确认的编辑入口。
+
+同段多个非重叠替换按原始位置预演。除逐项提示，还要阅读 `combinedParagraphs` 中组合后的变化。遇到冲突、计划变化或作者改选项目时应更新候选，重新预检并复核差异。未经作者确认不得生成修改稿。
 
 ## 4. 交付完整闭环及前后对比
 
@@ -46,7 +57,7 @@ python -B scripts/lcw_edit.py apply "原稿.docx" "修改计划.json" --out "修
 
 - 改前报告：`写作自检报告.html`、`写作自检报告.pdf`、`摘要.json`。
 - 改后报告：同样三份文件，依据实际新稿重新生成，而非复用原报告。
-- `前后对比.html` 可查看检测覆盖、两份逐段报告，以及可展开的正文前后对照（删改高亮；近似按段对齐，表格不纳入逐段对照）；`前后对比.json` 包含详细差异。
+- `前后对比.html` 可查看检测覆盖、两份逐段报告，以及可展开的正文前后对照（删改高亮；近似按段对齐，表格变化单独展示，含表格位置及复核提示）；`前后对比.json` 包含详细差异。
 - `流程结果.json` 记录各报告实际路径、文件指纹、复核状态及失败阶段（若有）。
 
 只有退出码为 0 且 `workflowStatus=COMPLETE` 才表示交付产物齐全。改前报告失败不执行编辑；改后报告或对比失败则保留已产生的新稿和报告，并返回非零退出及 `INCOMPLETE`。不要重复修改，可用下面的命令为已有的原稿与修改稿重新生成完整报告，两个输入文稿都保持不变：

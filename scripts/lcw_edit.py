@@ -15,6 +15,7 @@ revisions (w:ins / w:del) that can be accepted or rejected in Word.
 from __future__ import annotations
 
 import argparse
+from collections import defaultdict
 import copy
 import difflib
 import json
@@ -31,7 +32,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from aigc_detox_lcw_scan import iter_body_paragraph_elements, paragraph_units, w_tag, ensure_local_path, USE_NOTICE, PRIVACY_NOTICE  # noqa: E402
+from aigc_detox_lcw_scan import iter_body_paragraph_elements, paragraph_units, w_tag, ensure_local_path, VERSION, PRIVACY_NOTICE  # noqa: E402
 
 from lcw_facts import difference, quantity_association_warnings
 from lcw_io import require_distinct_output
@@ -133,20 +134,50 @@ def locate_span(units: list[tuple[str, Any, int]], source: str) -> tuple[int, in
     return kept[found], kept[found + len(normalized_source) - 1] + 1
 
 
-def find_matches(document: Any, item: Replacement) -> list[dict[str, Any]]:
-    matches=[]
-    compact_source=normalize_for_match(item.sourceText)
-    for paragraph_index, paragraph in enumerate(all_paragraphs(document)):
-        units=paragraph_units(paragraph)
-        text=units_text(units)
-        span=locate_span(units,item.sourceText)
-        if span is None:
-            continue
-        compact=normalize_for_match(text)
-        first=compact.find(compact_source)
-        repeated=first>=0 and compact.find(compact_source,first+1)>=0
-        matches.append({"paragraphIndex":paragraph_index,"start":span[0],"end":span[1],"ambiguousWithinParagraph":repeated})
-    return matches
+class ParagraphIndex:
+    """Index candidate prefixes once, then verify exact spans only where needed."""
+
+    def __init__(self, doc, replacements):
+        self.paragraphs = all_paragraphs(doc)
+        self.texts = []
+        self.postings = defaultdict(list)
+        prefixes = {normalize_for_match(item.sourceText)[:3] for item in replacements}
+        sizes = {len(key) for key in prefixes if key}
+        for i, paragraph in enumerate(self.paragraphs):
+            text = units_text(paragraph_units(paragraph))
+            compact = normalize_for_match(text)
+            self.texts.append((text, compact))
+            for size in sizes:
+                found = {compact[j:j+size] for j in range(len(compact)-size+1)}
+                for key in found & prefixes:
+                    self.postings[key].append(i)
+
+        # Word fields can span paragraphs. An edit cannot alter a field marker.
+        self.depth = {}
+        depth = 0
+        for node in doc.element.iter(w_tag("p"), w_tag("fldChar")):
+            if node.tag == w_tag("p"):
+                self.depth[node] = depth
+            elif node.get(w_tag("fldCharType")) == "begin":
+                depth += 1
+            elif node.get(w_tag("fldCharType")) == "end":
+                depth = max(0, depth - 1)
+
+    def matches(self, source):
+        needle = normalize_for_match(source)
+        for i in self.postings[needle[:3]]:
+            text, compact = self.texts[i]
+            first = compact.find(needle)
+            if first < 0:
+                continue
+            start = text.find(source)
+            if start < 0:
+                kept = [j for j, ch in enumerate(text) if not IGNORABLE_RE.match(ch)]
+                start, end = kept[first], kept[first + len(needle) - 1] + 1
+            else:
+                end = start + len(source)
+            yield {"paragraphIndex": i, "start": start, "end": end,
+                   "ambiguousWithinParagraph": compact.find(needle, first+1) >= 0}
 
 
 # ---------------------------------------------------------------------------
@@ -212,21 +243,22 @@ def is_plain_run(run: Any, paragraph: Any) -> bool:
     return run.getparent() is paragraph
 
 
-def structure_conflict(paragraph, units, start, end, replacement_text):
+def structure_conflict(paragraph, units, start, end, replacement_text, field_depth=None):
     """Guard Word-managed data, revisions and formatted references, not ordinary prose."""
     protected = set()
     unit_indices = {}
     for i, (_, element, _) in enumerate(units):
         unit_indices.setdefault(element, []).append(i)
-    field_depth = 0
-    # Complex Word fields can begin in one paragraph and end in another (TOC,
-    # REF, etc.). Determine depth at the selected paragraph's start.
-    for prior in paragraph.getroottree().getroot().iter(w_tag("p"), w_tag("fldChar")):
-        if prior is paragraph:
-            break
-        if prior.tag == w_tag("fldChar"):
-            mode = prior.get(w_tag("fldCharType"))
-            field_depth = field_depth + 1 if mode == "begin" else max(0, field_depth - 1) if mode == "end" else field_depth
+    if field_depth is None:
+        field_depth = 0
+        # Complex Word fields can begin in one paragraph and end in another (TOC,
+        # REF, etc.). Determine depth at the selected paragraph's start.
+        for prior in paragraph.getroottree().getroot().iter(w_tag("p"), w_tag("fldChar")):
+            if prior is paragraph:
+                break
+            if prior.tag == w_tag("fldChar"):
+                mode = prior.get(w_tag("fldCharType"))
+                field_depth = field_depth + 1 if mode == "begin" else max(0, field_depth - 1) if mode == "end" else field_depth
     offset = 0
     anchors = set()
     protected_wrappers = {w_tag(k) for k in ("hyperlink", "fldSimple", "ins", "del", "moveFrom", "moveTo", "sdt")}
@@ -382,14 +414,18 @@ def apply_to_paragraph(
     source_text: str,
     replacement_text: str,
     revisions: RevisionIds | None = None,
+    *, span=None, field_depth=None,
 ) -> bool:
     units = paragraph_units(paragraph)
-    span = locate_span(units, source_text)
+    if span is None:
+        span = locate_span(units, source_text)
     if span is None:
         return False
     start, end = span
 
-    if structure_conflict(paragraph, units, start, end, replacement_text):
+    if normalize_for_match(units_text(units[start:end])) != normalize_for_match(source_text):
+        return False
+    if structure_conflict(paragraph, units, start, end, replacement_text, field_depth):
         return False
     created: list[Any] = []
     affected = []
@@ -483,111 +519,192 @@ def read_inputs(source: Path, plan: Path, protect=()):
     return Document(io.BytesIO(source_bytes)),items,hashlib.sha256(source_bytes).hexdigest(),hashlib.sha256(plan_bytes).hexdigest()
 
 
-def preview_plan(doc, replacements):
-    items=[]
+def preview_plan(doc, replacements, *, track_changes=False, stage=False):
+    """Simulate all eligible edits. Stage only on a private, freshly loaded document."""
     from lcw_strategy import semantic_warnings
-    selected=[]
-    for index,item in enumerate(replacements,1):
-        issues=list(replacement_check(item))
-        matches=find_matches(doc,item)
+
+    if not stage:
+        doc = copy.deepcopy(doc)
+    index = ParagraphIndex(doc, replacements)
+    schedule = defaultdict(list)
+    rows = []
+    for number, item in enumerate(replacements, 1):
+        matches = list(index.matches(item.sourceText))
+        issues = list(replacement_check(item))
+        row = {"index": number, "matchCount": len(matches), "selected": None,
+               "issues": issues, "semanticWarnings": [], "quantityAssociationWarnings": []}
+        rows.append(row)
         if not matches:
             issues.append("source_not_found")
-        elif item.occurrence is None and len(matches)>1:
+        elif item.occurrence is None and len(matches) > 1:
             issues.append("multiple_paragraphs")
-        elif item.occurrence is not None and item.occurrence>len(matches):
+        elif item.occurrence is not None and item.occurrence > len(matches):
             issues.append("occurrence_out_of_range")
-        chosen=None
-        semantic=[]
-        associations=[]
+        if issues:
+            continue
+        chosen = row["selected"] = matches[(item.occurrence or 1) - 1]
+        if chosen["ambiguousWithinParagraph"]:
+            issues.append("ambiguous_within_paragraph")
+            continue
+
+        i = chosen["paragraphIndex"]
+        start, end = chosen["start"], chosen["end"]
+        full = index.texts[i][0]
+        actual = full[start:end]
+        expected = full[:start] + item.replacementText + full[end:]
+        if actual == item.replacementText:
+            issues.append("no_visible_change")
+        # The unit of a protected number may lie just beyond the selection.
+        for old, new in ((actual, item.replacementText), (full, expected)):
+            check = replacement_check(Replacement(old, new, protectTerms=item.protectTerms))
+            issues.extend(k for k in check if k not in issues)
+        row["semanticWarnings"] = semantic_warnings(full, expected)
+        row["quantityAssociationWarnings"] = quantity_association_warnings(full, expected)
+        if any(max(start, a) < min(end, b) for a, b, _, _ in schedule[i]):
+            issues.append("overlapping_revisions")
         if not issues:
-            chosen=matches[(item.occurrence or 1)-1]
-            if chosen["ambiguousWithinParagraph"]:
-                issues.append("ambiguous_within_paragraph")
-            # Validate actual matched text as well as the approved plan text.
-            units=paragraph_units(all_paragraphs(doc)[chosen["paragraphIndex"]])
-            paragraph=all_paragraphs(doc)[chosen["paragraphIndex"]]
-            if structure_conflict(paragraph,units,chosen["start"],chosen["end"],item.replacementText):
-                issues.append("protected_word_structure")
-            actual=units_text(units[chosen["start"]:chosen["end"]])
-            check=Replacement(actual,item.replacementText,protectTerms=item.protectTerms)
-            issues.extend(k for k in replacement_check(check) if k not in issues)
-            # A tiny substring can be part of a protected quantity, citation or
-            # term (e.g. "mm" next to "12.5", "[" in "[1]"). Audit the full paragraph.
-            full=units_text(units)
-            expected=full[:chosen["start"]]+item.replacementText+full[chosen["end"]:]
-            semantic=semantic_warnings(full,expected)
-            associations=quantity_association_warnings(full,expected)
-            paragraph_check=Replacement(full,expected,protectTerms=item.protectTerms)
-            issues.extend(k for k in replacement_check(paragraph_check) if k not in issues)
-            if any(chosen["paragraphIndex"]==prior["paragraphIndex"] and
-                   max(chosen["start"],prior["start"])<min(chosen["end"],prior["end"])
-                   for prior in selected):
-                issues.append("overlapping_revisions")
-            if not issues:
-                selected.append(chosen)
-        items.append({"index":index,"matchCount":len(matches),"selected":chosen,
-                      "issues":issues,"semanticWarnings":semantic,
-                      "quantityAssociationWarnings":associations,"willApply":not issues})
-    return {"total":len(items),"applicable":sum(r["willApply"] for r in items),"items":items}
+            schedule[i].append((start, end, item, row))
+
+    revisions = RevisionIds(doc) if track_changes else None
+    combined = []
+    for i, group in schedule.items():
+        if not group:
+            continue
+        paragraph = index.paragraphs[i]
+        original = current = index.texts[i][0]
+        # Original offsets of edits on the left survive every edit on the right.
+        # Never re-search for a source string inside newly inserted text.
+        for start, end, item, row in sorted(group, reverse=True, key=lambda change: change[0]):
+            expected = current[:start] + item.replacementText + current[end:]
+            check = replacement_check(Replacement(current, expected, protectTerms=item.protectTerms))
+            if check:
+                row["issues"].extend(check)
+                break
+            if not apply_to_paragraph(paragraph, item.sourceText, item.replacementText,
+                                      revisions, span=(start, end), field_depth=index.depth[paragraph]):
+                row["issues"].append("protected_word_structure")
+                break
+            if units_text(paragraph_units(paragraph)) != expected:
+                row["issues"].append("visible_text_mismatch")
+                break
+            current = expected
+        else:
+            if len(group) > 1:
+                if current == original:
+                    for _, _, _, row in group:
+                        row["issues"].append("no_visible_change")
+                combined.append({"paragraphIndex": i,
+                                 "semanticWarnings": semantic_warnings(original, current),
+                                 "quantityAssociationWarnings": quantity_association_warnings(original, current)})
+            continue
+        # A partial in-memory simulation cannot certify the remaining edits.
+        for _, _, _, member in group:
+            if not member["issues"]:
+                member["issues"].append("paragraph_simulation_incomplete")
+
+    for row in rows:
+        row["willApply"] = not row["issues"]
+    return {"total": len(rows), "applicable": sum(r["willApply"] for r in rows),
+            "items": rows, "combinedParagraphs": combined}
 
 
-def dry_run(source: Path,plan: Path,protect=()):
-    doc,replacements,source_sha,plan_sha=read_inputs(source,plan,protect)
-    return preview_plan(doc,replacements)|{"sourceSha256":source_sha,"planSha256":plan_sha,
-            "note":"仅预览准确匹配位置和事实护栏，不能核实事实真伪或语义等价；请作者审阅。不回显整段原稿或替换文本；对应关系提示仅列分句号及数值。"}
+def json_digest(value):
+    data = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(data.encode("utf8")).hexdigest()
 
 
-def apply_replacements(source: Path,plan: Path,output: Path,*,confirmed=False,
-                       track_changes=False,protect=(),source_hash=None,plan_hash=None):
+@dataclass
+class PreparedEdit:
+    document: Any
+    source: Path
+    plan: Path
+    terms: tuple[str, ...]
+    receipt: dict
+    preflight: Path | None
+
+
+def prepare_edit(source, plan, protect=(), *, track_changes=False,
+                 source_hash=None, plan_hash=None, preflight=None, preflight_hash=None):
+    """The receipt describes the same simulation that will be saved if approved."""
+    source, plan = map(ensure_local_path, (source, plan))
+    doc, items, source_sha, plan_sha = read_inputs(source, plan, protect)
+    if source_hash is not None and source_hash.lower() != source_sha:
+        raise ValueError("原稿与已核对预览的 SHA256 不一致，请重新预检和确认")
+    if plan_hash is not None and plan_hash.lower() != plan_sha:
+        raise ValueError("修改计划与已核对预览的 SHA256 不一致，请重新预检和确认")
+    terms = items[0].protectTerms
+    receipt = preview_plan(doc, items, track_changes=track_changes, stage=True)
+    receipt.update(schemaVersion=1, toolVersion=VERSION, sourceSha256=source_sha, planSha256=plan_sha,
+                   trackChanges=track_changes, protectTermsSha256=json_digest(terms),
+                   protectTermCount=len(terms),
+                   note="已在内存中预演修改，仍需作者复核事实、语义和实际计划。预检记录不代替作者确认。")
+    # Pin this value from the original dry-run stdout, independently of the file.
+    receipt["preflightSha256"] = json_digest(receipt)
+    if preflight_hash is not None:
+        if preflight is None:
+            raise ValueError("--expected-preflight-sha256 需要同时提供 --preflight")
+        if preflight_hash.lower() != receipt["preflightSha256"]:
+            raise ValueError("预检结果与已批准的摘要不一致，请重新预检和确认")
+    if preflight is not None:
+        preflight = ensure_local_path(preflight)
+        verify_receipt(preflight, receipt)
+    return PreparedEdit(doc, source, plan, terms, receipt, preflight)
+
+
+def verify_receipt(path, receipt):
+    if path.suffix.lower() != ".json" or not path.is_file():
+        raise ValueError("请提供 dry-run --out-json 生成的本机 JSON 预检记录")
+    saved = json.loads(path.read_text(encoding="utf-8-sig"))
+    if json_digest(saved) != json_digest(receipt):
+        raise ValueError("预检记录不匹配，原稿、计划、保护词、修订设置或预检结果有变化，请重新预检和确认")
+
+
+def dry_run(source: Path, plan: Path, protect=(), *, track_changes=False):
+    return prepare_edit(source, plan, protect, track_changes=track_changes).receipt
+
+
+def save_prepared(prepared, output, *, confirmed):
     if not confirmed:
         raise ValueError("必须先人工确认每项修改，并使用 --confirmed 才能另存副本")
-    source,plan,output=map(ensure_local_path,(source,plan,output))
-    if output.suffix.lower()!=".docx":
+    output = ensure_local_path(output)
+    if output.suffix.lower() != ".docx":
         raise ValueError("新副本必须为 DOCX")
-    require_distinct_output(output,source,plan,fresh=True)
-    doc,replacements,source_sha,plan_sha=read_inputs(source,plan,protect)
-    if source_hash is not None and source_hash.lower()!=source_sha:
-        raise ValueError("原稿与已核对预览的 SHA256 不一致，请重新预览")
-    if plan_hash is not None and plan_hash.lower()!=plan_sha:
-        raise ValueError("修改计划与已核对预览的 SHA256 不一致，请重新预览")
-    preview=preview_plan(doc,replacements)
-    if preview["applicable"]!=preview["total"]:
+    require_distinct_output(output, prepared.source, prepared.plan, prepared.preflight, fresh=True)
+    pre = prepared.receipt
+    if pre["applicable"] != pre["total"]:
         raise ValueError("部分修改无法安全匹配或改变了受保护事实；未写出副本，请先查看 dry-run")
-    revisions=RevisionIds(doc) if track_changes else None
-    # Check the entire plan in memory. Any failure is transactional: no partial copy.
-    for item,row in zip(replacements,preview["items"],strict=True):
-        index=row["selected"]["paragraphIndex"]
-        paragraph=all_paragraphs(doc)[index]
-        units=paragraph_units(paragraph)
-        span=locate_span(units,item.sourceText)
-        text=units_text(units)
-        compact=normalize_for_match(text); sought=normalize_for_match(item.sourceText)
-        first=compact.find(sought)
-        if span is None or first<0 or compact.find(sought,first+1)>=0:
-            raise ValueError("后续修改位置冲突；未写出副本")
-        start,end=span
-        expected=text[:start]+item.replacementText+text[end:]
-        if replacement_check(Replacement(text,expected,protectTerms=item.protectTerms)):
-            raise ValueError("更新后段落中的保护内容会改变；未写出副本")
-        if not apply_to_paragraph(paragraph,item.sourceText,item.replacementText,revisions):
-            raise ValueError("修改涉及 Word 域、链接、引用标记等结构或无法精确应用；未写出副本")
-        if units_text(paragraph_units(paragraph))!=expected:
-            raise ValueError("修改后的可见原文与确认计划不符；未写出副本")
-    output.parent.mkdir(parents=True,exist_ok=True)
-    # Exclusive create guards against accidental overwrite even between checks.
+    if prepared.preflight is not None:
+        verify_receipt(prepared.preflight, pre)
+    for path, field in ((prepared.source, "sourceSha256"), (prepared.plan, "planSha256")):
+        if hashlib.sha256(ensure_local_path(path).read_bytes()).hexdigest() != pre[field]:
+            raise ValueError("预检后的文件已变化，请重新预检和确认")
+    output.parent.mkdir(parents=True, exist_ok=True)
     try:
-        handle=output.open("xb")
+        handle = output.open("xb")
     except FileExistsError:
         raise ValueError("新副本路径已存在，请另取文件名")
     try:
         with handle:
-            doc.save(handle)
+            prepared.document.save(handle)
     except BaseException:
-        output.unlink(missing_ok=True)  # only our own freshly created incomplete output
+        output.unlink(missing_ok=True)
         raise
-    return {"appliedCount":preview["total"],"skippedCount":0,"outputPath":str(output),
-            "sourceSha256":source_sha,"planSha256":plan_sha,"trackChanges":track_changes,
-            "note":"仅应用已确认的具体文字，不生成内容、不保证分数变化；请阅读全文并核对事实。"}
+    return {"appliedCount": pre["total"], "skippedCount": 0, "outputPath": str(output),
+            "sourceSha256": pre["sourceSha256"], "planSha256": pre["planSha256"],
+            "trackChanges": pre["trackChanges"], "preflightSha256": pre["preflightSha256"],
+            "protectTermsSha256": pre["protectTermsSha256"],
+            "preflightVerified": prepared.preflight is not None,
+            "note": "仅应用已确认的具体文字，不生成内容、不保证分数变化；请阅读全文并核对事实。"}
+
+
+def apply_replacements(source: Path, plan: Path, output: Path, *, confirmed=False,
+                       track_changes=False, protect=(), source_hash=None, plan_hash=None, preflight=None, preflight_hash=None):
+    """Compatibility API for trusted in-process callers. The CLI requires a prior binding."""
+    if not confirmed:
+        raise ValueError("必须先人工确认每项修改，并使用 --confirmed 才能另存副本")
+    prepared = prepare_edit(source, plan, protect, track_changes=track_changes, source_hash=source_hash,
+                            plan_hash=plan_hash, preflight=preflight, preflight_hash=preflight_hash)
+    return save_prepared(prepared, output, confirmed=confirmed)
 
 
 def force_utf8_stdout():
@@ -605,10 +722,12 @@ def main(argv=None):
         cmd.add_argument("docx",type=Path);cmd.add_argument("plan",type=Path)
         cmd.add_argument("--protect-terms",nargs="+",default=[])
         cmd.add_argument("--out-json",type=Path)
+        cmd.add_argument("--track-changes",action="store_true")
         if name=="apply":
             cmd.add_argument("--out",type=Path,required=True)
             cmd.add_argument("--confirmed",action="store_true")
-            cmd.add_argument("--track-changes",action="store_true")
+            cmd.add_argument("--preflight",type=Path,help="dry-run --out-json 保存的预检记录，须使用相同保护词和修订设置")
+            cmd.add_argument("--expected-preflight-sha256", help="从作者确认前的 dry-run 结果保留的 preflightSha256")
             cmd.add_argument("--expected-source-sha256")
             cmd.add_argument("--expected-plan-sha256")
             cmd.add_argument("--reports-dir",type=Path,help="改前、改后和对比报告的本机目录")
@@ -620,15 +739,26 @@ def main(argv=None):
         out_json=ensure_local_path(args.out_json) if args.out_json else None
         if args.command=="dry-run":
             require_distinct_output(out_json,source,plan,fresh=True)
-            result=dry_run(source,plan,args.protect_terms)
+            if out_json and out_json.suffix.lower() != ".json":
+                raise ValueError("预检记录须使用 .json 扩展名")
+            result=dry_run(source,plan,args.protect_terms,track_changes=args.track_changes)
         else:
             out=ensure_local_path(args.out)
-            require_distinct_output(out_json,source,plan,out,fresh=True)
+            preflight = ensure_local_path(args.preflight) if args.preflight else None
+            require_distinct_output(out_json, source, plan, out, preflight, fresh=True)
+            if not args.confirmed:
+                raise ValueError("必须先人工确认每项修改，并使用 --confirmed 才能另存副本")
+            if preflight is None:
+                if not (args.expected_source_sha256 and args.expected_plan_sha256):
+                    raise ValueError("请用 dry-run --out-json 保存预检记录，核对并确认后在 apply 传入 --preflight")
+                print("旧版双指纹模式仅绑定原稿和计划。请改用 --preflight 绑定保护词和修订设置。", file=sys.stderr)
+
             from lcw_workflow import run_confirmed
             result=run_confirmed(source,plan,out,confirmed=args.confirmed,
                 track_changes=args.track_changes,protect=args.protect_terms,
                 source_hash=args.expected_source_sha256,plan_hash=args.expected_plan_sha256,
-                reports_dir=args.reports_dir)
+                reports_dir=args.reports_dir, preflight=preflight,
+                preflight_hash=args.expected_preflight_sha256)
         if out_json:
             write_json(out_json,result)
         print(json.dumps(result,ensure_ascii=False,indent=2))

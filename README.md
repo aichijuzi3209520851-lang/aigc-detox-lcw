@@ -6,30 +6,16 @@
 
 > **请始终由作者完整通读、核对事实并确认最终稿。** 风格提示分不是 AI 写作率、作者身份概率或学术不端证据，也不能作为处分或评价个人的唯一依据。存在误报、漏报；本工具不保证准确性、分值变化或任何检测结果。
 
-当前版本：`v1.0.0-public-rc6`。运行不需要模型账号、API 密钥或在线检测服务。
+当前版本为 **v1.0.0-public-rc7**。日常运行无需模型账号、API 密钥或在线检测服务。
 
-### rc6：更细的事实核对
+- **第一次用**　按下方提示安装，或直接用 [Windows 快速开始](#快速开始windows)。
+- **检查文稿**　先看覆盖范围和原文位置。只检查时不进入编辑流程。
+- **准备修改**　先生成[预检记录](docs/editing.md)，集中核对实际变化并确认。已有两稿时可直接只读补检。
+- **维护或升级**　运行 `python -B scripts/lcw_doctor.py --clients` 定位旧版入口。[安装与迁移](INSTALL.md) · [历次验收](docs/release_verification.md)
 
-新增同段数值对应关系复核。如“模块甲延时 20 ms，模块乙延时 80 ms”被交换，即使数字和单位总数不变，也可在预检和前后对比中提示作者人工核对。单纯交换完整分句顺序不触发该规则。范围限于可唯一匹配的单数值分句，不能证明语义等价或覆盖所有错配。未改变评分引擎、报告模板或用户确认流程。
+### rc7 的变化
 
-### rc5：证据范围与对比可靠性
-
-HTML、PDF、CLI 和摘要 JSON 现在明确显示证据范围：短文本、非主要语言、已纳入不足一半的文本会提示仅供局部复核。前后对比额外核验两份报告的证据范围及覆盖率变化，不能仅凭分数判断效果。原评分、阈值、Word 保护和蓝白报告样式保持不变。
-
-### 检测引擎研发进展（未上线）
-
-新增本地学习型候选，独立新测试 11,000 条，另有既有学术回归 3,999 条。区分能力提升，但学术人工误报率未达发布门槛；因此正式版继续使用原规则引擎，不将实验分数用于用户报告。详见 [候选验收与下一轮研发计划](docs/detector_research.md)。 第二轮已执行分组训练、独立校准及新学术基准验收，仍未满足发布标准。详见 [第二轮研发验收](docs/detector_research_round2.md)。
-
-### rc4：独立评估与结果解释
-
-使用 9,151 条外部公开基准文本对 **rc3 的固定规则**开展独立测试（未进行训练、调参或挑选成功结果）。rc4 保留原评分与阈值，依据评估结果强化解释：报告将颜色表述为高／中／低风格提示，低提示不证明人工写作，高提示也不证明 AI 写作。详见 [独立基准评估](docs/independent_benchmark.md)。
-
-### rc3：实用性与文档可靠性更新
-
-- 报告新增检测覆盖率，明确已提取、纳入及排除字符；HTML 可查看未纳入段号。未参与检测的文字不再与低风险文字混淆。
-- 前后对比 HTML 新增可展开的实际正文逐段对照，删除和新增文字分别高亮；支持手机窄屏阅读，仍全部在本机。
-- Word 修改预检保护自动域、超链接、上下标、脚注引用及已有修订；普通正文可继续编辑，不需要因同段含特殊结构而放弃整段。
-- PDF 生成失败时返回非零状态，同时保留本地 HTML 和摘要；Windows 一键入口优先使用已安装的独立 Python 环境。详见 [完整验收记录](docs/release_verification.md)。
+检测和复检共享正文与表格快照，统一 Word 手动换行处理。表格默认不参与风格计分，改动后仍能在对比报告定位。新增并列数值、否定对象、条件、因果方向和数字引文归属线索。原有评分公式、阈值和蓝白报告保留。编辑命令默认要求核对预检记录，旧脚本请先阅读[迁移说明](docs/editing.md)。
 
 ## 一句话安装：让 AI Agent 帮你配置
 
@@ -204,25 +190,30 @@ flowchart TD
 ]
 ```
 
-将作者确认的计划保存为 UTF-8 JSON 文件，实际内容必须与原稿相符。
+将候选计划保存为 UTF-8 JSON 文件，实际内容必须与原稿相符。
 
 #### 第一步：预检
 
 ```powershell
-python -B scripts/lcw_edit.py dry-run "原稿.docx" "修改计划.json"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$pre = python -B scripts/lcw_edit.py dry-run "原稿.docx" "修改计划.json" --track-changes --out-json "预检.json" | ConvertFrom-Json
+$pre | ConvertTo-Json -Depth 12
+if ($LASTEXITCODE -ne 0 -or -not $pre.preflightSha256) { throw '请先检查预检结果' }
 ```
 
 逐项检查匹配位置、数值/单位组合、引用及保护术语，查看否定、结论方向、确定性与适用条件等表达线索变化，确认所有替换都可应用。表达线索仅供核对语义，不等同于事实错误。不能匹配、重复定位未解决或触发事实护栏的计划不会生成部分修改稿。
 
 #### 第二步：确认后另存
 
+保留预检时的 PowerShell 会话和 `$pre`。向作者展示拟修改内容、位置和全部提醒，确认后使用原先保存的摘要。若记录已过期或会话丢失，请重新预检、确认。执行后核实 `preflightVerified` 和 `preflightPinned` 均为真。
+
 ```powershell
-python -B scripts/lcw_edit.py apply "原稿.docx" "修改计划.json" --out "修改后-待复核.docx" --confirmed --track-changes
+python -B scripts/lcw_edit.py apply "原稿.docx" "修改计划.json" --out "修改后-待复核.docx" --confirmed --track-changes --preflight "预检.json" --expected-preflight-sha256 $pre.preflightSha256
 ```
 
 - `--confirmed` 表示已取得作者对具体计划的实质确认，不应以此参数替代授权。
 - `--track-changes` 为可选项，在新 Word 文件中保留修订记录供人工审阅。
-- 可将预检返回的 `sourceSha256` 和 `planSha256` 分别传给 `--expected-source-sha256` 与 `--expected-plan-sha256`，核对执行时仍是此前已批准的文件。
+- 预检与应用使用相同的保护词和修订选项。计划发生变化时重新生成记录，并向作者展示本次差异。
 - 重复原句可通过从 1 开始的 `occurrence` 指定位置，`--protect-terms` 用于补充须保留的术语；原稿及已有副本不会被覆盖。
 
 数字或真实研究事实确需更正时，由作者本人基于真实记录亲自修改，再使用复检查看变化。
@@ -277,7 +268,14 @@ python -B scripts/lcw_workflow.py "原稿.docx" "修改后-待复核.docx"
 ```text
 LCW/
 ├── 本地检测.cmd                  # Windows 一键选择文稿
+├── AGENTS.md                     # 工程维护约定
+├── SKILL.md                      # 小橘任务入口
+├── references/                   # 按任务读取的工作指南
 ├── scripts/
+│   ├── lcw_doctor.py              # 安装及客户端来源诊断
+│   ├── lcw_document.py            # 正文与表格快照
+│   ├── lcw_html.py                # 自检和对比 HTML
+│   ├── lcw_semantics.py           # 分句关联复核
 │   ├── aigc_detox_lcw_scan.py      # 正文提取、检测与报告入口
 │   ├── lcw_scoring.py              # 本地规则提示分
 │   ├── lcw_strategy.py             # 分段润色策略与表达含义复核

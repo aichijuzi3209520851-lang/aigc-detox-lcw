@@ -5,6 +5,7 @@ import re
 from collections import Counter
 
 from lcw_facts import facts
+from lcw_semantics import association_warnings
 
 VERSION = "1"
 LABELS = {
@@ -123,7 +124,7 @@ def compact_advice(plan):
 # Lexical meaning-change flags are advisory, deliberately not semantic equivalence.
 # Group synonyms so ordinary wording changes in the same category do not warn.
 _SEMANTIC_MARKERS = {
-    "否定及不可用": r"未能|未发现|未达到|尚未验证|未验证|未通过|不支持|不适用|不能|无法|没有|并非|\b(?:not|cannot|never|no longer)\b",
+    "否定及不可用": r"未能|未发现|未达到|尚未验证|未验证|未通过|[未不](?=启动|执行|运行|完成|满足|允许|接收|发送|成功|合格|可用|稳定)|不支持|不适用|不能|无法|没有|并非|\b(?:not|cannot|never|no longer)\b",
     "不确定及待核实": r"可能|或许|初步|推测|尚待|有待|不确定|\b(?:may|might|possibly|preliminary|uncertain)\b",
     "确定性及强结论": r"必然|一定|已经证实|证明了|完全解决|\b(?:definitely|always|proves?|confirmed)\b",
     "上行及增加": r"增加|增长|提高|提升|上升|\b(?:increase[sd]?|increasing|improve[sd]?|rise[sn]?)\b",
@@ -144,4 +145,5 @@ def semantic_warnings(before, after):
         if old != new:
             warnings.append({"category":label, "before":old, "after":new,
                              "message":"表达线索出现次数变化，需人工核对实际含义；不是语义错误的证明。"})
+    warnings.extend(association_warnings(before, after))
     return warnings
