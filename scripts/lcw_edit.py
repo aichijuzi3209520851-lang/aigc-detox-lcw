@@ -35,7 +35,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from aigc_detox_lcw_scan import iter_body_paragraph_elements, paragraph_units, w_tag, ensure_local_path, VERSION, PRIVACY_NOTICE  # noqa: E402
 
 from lcw_facts import difference, quantity_association_warnings
-from lcw_io import require_distinct_output
+from lcw_io import require_distinct_output, unique_fields
 
 XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
 IGNORABLE_RE = re.compile(r"(?:\s| |​|‌|‍|⁠|⁣)")
@@ -504,28 +504,61 @@ def apply_to_paragraph(
 
 
 
-def read_inputs(source: Path, plan: Path, protect=()):
+def chapter_decisions(payload):
+    if not isinstance(payload, dict) or "chapterReview" not in payload:
+        return None
+    review = payload["chapterReview"]
+    fields = ("accepted", "rejected", "questions")
+    if ("sourceSha256" not in payload or not isinstance(review, dict)
+            or not isinstance(review.get("reviewSha256"), str)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", review["reviewSha256"])
+            or any(not isinstance(review.get(k), list)
+                   or any(type(n) is not int or n <= 0 for n in review[k]) for k in fields)):
+        raise ValueError("章节计划须包含原稿及审阅记录的 SHA256 和接受、拒绝、待核段号列表")
+    ids = [n for k in fields for n in review[k]]
+    targets = [item.get("paragraphId") for item in payload["replacements"]]
+    if (len(set(ids)) != len(ids) or any(type(n) is not int for n in targets)
+            or targets != review["accepted"]):
+        raise ValueError("章节决定重复或与实际替换段号不一致，请重新选择")
+    return {k: review[k] for k in ("reviewSha256", *fields)}
+
+
+def read_inputs(source: Path, plan: Path, protect=(), *, include_review=False):
     from docx import Document
     source,plan=ensure_local_path(source),ensure_local_path(plan)
     if source.suffix.lower()!=".docx" or plan.suffix.lower()!=".json":
         raise ValueError("只接受本地 DOCX 原稿和明确的 JSON 修改计划")
     source_bytes,plan_bytes=source.read_bytes(),plan.read_bytes()
-    items=normalize_replacements(json.loads(plan_bytes.decode("utf-8-sig")))
+    source_sha=hashlib.sha256(source_bytes).hexdigest()
+    payload=json.loads(plan_bytes.decode("utf-8-sig"), object_pairs_hook=unique_fields)
+    if isinstance(payload, dict) and "sourceSha256" in payload:
+        expected=payload["sourceSha256"]
+        if not isinstance(expected, str) or expected.lower()!=source_sha:
+            raise ValueError("修改计划中的 sourceSha256 与当前原稿不一致，请重新审阅原稿和计划")
+    items=normalize_replacements(payload)
     if not items:
         raise ValueError("修改计划为空")
     all_terms=tuple(sorted(set(protect).union(*(item.protectTerms for item in items))))
     for item in items:
         item.protectTerms=all_terms
-    return Document(io.BytesIO(source_bytes)),items,hashlib.sha256(source_bytes).hexdigest(),hashlib.sha256(plan_bytes).hexdigest()
+    review=chapter_decisions(payload)
+    inputs=Document(io.BytesIO(source_bytes)),items,source_sha,hashlib.sha256(plan_bytes).hexdigest()
+    return (*inputs, review) if include_review else inputs
 
 
-def preview_plan(doc, replacements, *, track_changes=False, stage=False):
+def preview_plan(doc, replacements, *, track_changes=False, stage=False, chapter_review=None):
     """Simulate all eligible edits. Stage only on a private, freshly loaded document."""
     from lcw_strategy import semantic_warnings
 
     if not stage:
         doc = copy.deepcopy(doc)
     index = ParagraphIndex(doc, replacements)
+    if chapter_review:
+        # Review IDs exclude empty and table paragraphs. The editing index includes both.
+        body = [i for i, p in enumerate(index.paragraphs)
+                if index.texts[i][0].strip() and next(p.iterancestors(w_tag("tbl")), None) is None]
+        if any(pid > len(body) for k in ("accepted", "rejected", "questions") for pid in chapter_review[k]):
+            raise ValueError("章节决定含超出原稿范围的段号")
     schedule = defaultdict(list)
     rows = []
     for number, item in enumerate(replacements, 1):
@@ -550,6 +583,11 @@ def preview_plan(doc, replacements, *, track_changes=False, stage=False):
         i = chosen["paragraphIndex"]
         start, end = chosen["start"], chosen["end"]
         full = index.texts[i][0]
+        if chapter_review:
+            pid = chapter_review["accepted"][number-1]
+            if i != body[pid-1] or full.strip() != item.sourceText:
+                issues.append("chapter_paragraph_mismatch")
+                continue
         actual = full[start:end]
         expected = full[:start] + item.replacementText + full[end:]
         if actual == item.replacementText:
@@ -623,21 +661,25 @@ class PreparedEdit:
     preflight: Path | None
 
 
-def prepare_edit(source, plan, protect=(), *, track_changes=False,
+def prepare_edit(source, plan, protect=(), *, track_changes=False, for_save=False,
                  source_hash=None, plan_hash=None, preflight=None, preflight_hash=None):
     """The receipt describes the same simulation that will be saved if approved."""
     source, plan = map(ensure_local_path, (source, plan))
-    doc, items, source_sha, plan_sha = read_inputs(source, plan, protect)
+    doc, items, source_sha, plan_sha, review = read_inputs(source, plan, protect, include_review=True)
+    if for_save and review and (preflight is None or not preflight_hash):
+        raise ValueError("另存章节计划必须提供 --preflight 及确认前的 --expected-preflight-sha256")
     if source_hash is not None and source_hash.lower() != source_sha:
         raise ValueError("原稿与已核对预览的 SHA256 不一致，请重新预检和确认")
     if plan_hash is not None and plan_hash.lower() != plan_sha:
         raise ValueError("修改计划与已核对预览的 SHA256 不一致，请重新预检和确认")
     terms = items[0].protectTerms
-    receipt = preview_plan(doc, items, track_changes=track_changes, stage=True)
+    receipt = preview_plan(doc, items, track_changes=track_changes, stage=True, chapter_review=review)
     receipt.update(schemaVersion=1, toolVersion=VERSION, sourceSha256=source_sha, planSha256=plan_sha,
                    trackChanges=track_changes, protectTermsSha256=json_digest(terms),
                    protectTermCount=len(terms),
                    note="已在内存中预演修改，仍需作者复核事实、语义和实际计划。预检记录不代替作者确认。")
+    if review is not None:
+        receipt["chapterReview"] = review
     # Pin this value from the original dry-run stdout, independently of the file.
     receipt["preflightSha256"] = json_digest(receipt)
     if preflight_hash is not None:
@@ -654,7 +696,7 @@ def prepare_edit(source, plan, protect=(), *, track_changes=False,
 def verify_receipt(path, receipt):
     if path.suffix.lower() != ".json" or not path.is_file():
         raise ValueError("请提供 dry-run --out-json 生成的本机 JSON 预检记录")
-    saved = json.loads(path.read_text(encoding="utf-8-sig"))
+    saved = json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_fields)
     if json_digest(saved) != json_digest(receipt):
         raise ValueError("预检记录不匹配，原稿、计划、保护词、修订设置或预检结果有变化，请重新预检和确认")
 
@@ -702,7 +744,7 @@ def apply_replacements(source: Path, plan: Path, output: Path, *, confirmed=Fals
     """Compatibility API for trusted in-process callers. The CLI requires a prior binding."""
     if not confirmed:
         raise ValueError("必须先人工确认每项修改，并使用 --confirmed 才能另存副本")
-    prepared = prepare_edit(source, plan, protect, track_changes=track_changes, source_hash=source_hash,
+    prepared = prepare_edit(source, plan, protect, track_changes=track_changes, for_save=True, source_hash=source_hash,
                             plan_hash=plan_hash, preflight=preflight, preflight_hash=preflight_hash)
     return save_prepared(prepared, output, confirmed=confirmed)
 

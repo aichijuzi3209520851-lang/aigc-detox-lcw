@@ -8,7 +8,7 @@ import os
 import re
 import stat
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -107,10 +107,20 @@ class DocumentSnapshot:
     paragraphs: tuple[str, ...]
     table_positions: dict[int, tuple[int, int, int, int]]
     metadata: dict[str, str]
+    # Original tuple indices. Positive numbers are Word heading levels.
+    styles: dict[int, int | str] = field(default_factory=dict)
 
     @property
     def body(self):
         return [text for i, text in enumerate(self.paragraphs) if i not in self.table_positions]
+
+    def paragraph_roles(self, include_tables=False):
+        """Map formatting to the same one-based, nonempty paragraphs as view()."""
+        if include_tables:
+            return {i+1: role for i, role in self.styles.items()} | {
+                i+1: "table" for i in self.table_positions}
+        indices = (i for i in range(len(self.paragraphs)) if i not in self.table_positions)
+        return {n: self.styles[i] for n, i in enumerate(indices, 1) if i in self.styles}
 
     def view(self, include_tables=False):
         excluded = () if include_tables else self.table_positions
@@ -134,11 +144,43 @@ def _table_locations(body):
     return result
 
 
+def _word_role(paragraph, styles):
+    """An explicit paragraph outline overrides the style and its base styles."""
+    def value(node, tag):
+        item = node.find(tag)
+        return item.get(w_tag("val"), "") if item is not None else ""
+
+    outline = f'{w_tag("pPr")}/{w_tag("outlineLvl")}'
+    level = value(paragraph, outline)
+    if level.isdecimal():
+        return int(level)+1 if int(level) < 9 else None
+    style = value(paragraph, f'{w_tag("pPr")}/{w_tag("pStyle")}')
+    seen = set()
+    while style and style not in seen:
+        seen.add(style)
+        node = styles.get(style)
+        name = (value(node, w_tag("name")) if node is not None else "") or style
+        if re.fullmatch(r"(?:TOC|目录)\s*\d+", name, re.I):
+            return "toc"
+        if re.fullmatch(r"Caption|题注", name, re.I):
+            return "caption"
+        if re.fullmatch(r"Title|Subtitle|标题|副标题", name, re.I):
+            return "title"
+        level = value(node, outline) if node is not None else ""
+        if level.isdecimal():
+            return int(level)+1 if int(level) < 9 else None
+        if match := re.fullmatch(r"(?:Heading|标题)\s*([1-9])", name, re.I):
+            return int(match[1])
+        style = value(node, w_tag("basedOn")) if node is not None else ""
+
+
 def extract_docx(data: bytes) -> DocumentSnapshot:
     from docx import Document
 
     document = Document(io.BytesIO(data))
     cells = _table_locations(document.element.body)
+    styles = {s.get(w_tag("styleId")): s for s in document.styles.element.iter(w_tag("style"))}
+    roles = {}
     lines, positions = [], {}
     counts = Counter()
     for paragraph in iter_body_paragraph_elements(document, include_tables=True):
@@ -151,10 +193,12 @@ def extract_docx(data: bytes) -> DocumentSnapshot:
             # Word may wrap a table row in a custom XML node. Do not include
             # such cells in prose or report invented row/column coordinates.
             positions[len(lines)] = (*cells.get(cell, (None, None, None)), counts[cell])
+        elif role := _word_role(paragraph, styles):
+            roles[len(lines)] = role
         lines.append(text)
     props = document.core_properties
     meta = {k: (getattr(props, k) or "").strip() for k in ("title", "author", "subject")}
-    return DocumentSnapshot(tuple(lines), positions, meta)
+    return DocumentSnapshot(tuple(lines), positions, meta, roles)
 
 
 def read_docx_text(data: bytes, include_tables: bool = False) -> tuple[str, dict[str, Any]]:

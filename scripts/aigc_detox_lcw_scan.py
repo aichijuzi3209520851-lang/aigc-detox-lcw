@@ -55,7 +55,7 @@ USE_NOTICE = ("本工具仅在本机检查写作风格，提示可能需要复�
               "请阅读全文、核对事实，并由你自己修改；本次检测不会修改原稿；工具不会自动代写文章。另存编辑仅执行你明确批准的具体修改。")
 PRIVACY_NOTICE = ("默认检测不上传文稿、不向维护者发送数据、无遥测。"
                   "报告含原文，请保存在本地；第三方 Agent、浏览器、系统同步及云盘行为不受本工具控制。")
-VERSION = "1.0.0-public-rc7"
+VERSION = "1.0.0-public-rc8"
 
 
 TEMPLATE_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -412,10 +412,23 @@ def scan_trace_features(text: str) -> TraceFeatures:
 
 
 SENTENCE_END_RE = re.compile(r"[。！？!?；;]")
-NUMBERED_HEADING_RE = re.compile(r"^(?:第[一二三四五六七八九十百千万\d]+[章节部分篇]|[0-9]+(?:\.[0-9]+){0,4}(?:\s+|[、.．]\s*)?[一-鿿A-Za-z])")
+CN_NUMBER = r"[一二三四五六七八九十百千万零〇两]+"
+ORDINAL = rf"第\s*(?:{CN_NUMBER}|\d+)\s*"
+CHAPTER = rf"{ORDINAL}(?:章|篇|部分)"
+CN_LIST = rf"(?:{CN_NUMBER}、|[（(]{CN_NUMBER}[）)])"
+NUMBERED_HEADING_RE = re.compile(
+    rf"^(?:{CHAPTER}|{ORDINAL}节|{CN_LIST}|Chapter\s+\d+\b|"
+    r"\d+(?:[.．]\d+){0,4}(?:\s+|[、.．]\s*)?[一-鿿A-Za-z])", re.I)
 # "2019年以来……"、"3种方法……"、"20%的样本……" are sentences that merely start with a number.
-NUMBER_STARTS_SENTENCE_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)?\s*(?:年|月|日|%|％|个|种|项|名|人|次|倍|篇|组|类|位|家|台|款|条|株|只|例|天|小时|分钟|秒)")
+NUMBER_STARTS_SENTENCE_RE = re.compile(
+    r"^\d+(?:\.\d+)?(?:年|月|日|%|％|个|种|项|名|人|次|倍|篇|组|类|位|家|台|款|条|株|只|例|天|小时|分钟|秒|"
+    r"\s*(?:mg|kg|mm|cm|ml|km|ms|Hz|MHz|kHz|g|m|s|V|W)(?![A-Za-z]))", re.I)
 CAPTION_RE = re.compile(r"^(?:图|表|Fig\.?|Figure|Table)\s*\d+(?:[.\-－–]\d+)*(?:\s+|[:：.．]\s*|$)", re.I)
+TAIL_HEADING = re.compile(
+    rf"^(?:(?:{CHAPTER}|{CN_LIST}|\d+(?:\.\d+)*[.、]?)\s*)?"
+    r"(致\s*谢|Acknowledg[e]?ments?|"
+    r"附\s*录(?:\s*[A-Z一二三四五六七八九十\d]+)?(?:[\s：:].*)?|Appendix(?:\s+.*)?|"
+    r"攻读.{0,16}期间.{0,16}(?:成果|论文|专利))[:：]?$", re.I)
 
 
 def looks_like_numbered_heading(text: str) -> bool:
@@ -423,7 +436,24 @@ def looks_like_numbered_heading(text: str) -> bool:
     normalized = re.sub(r"\s+", " ", text or "").strip()
     if not NUMBERED_HEADING_RE.match(normalized) or NUMBER_STARTS_SENTENCE_RE.match(normalized):
         return False
-    return count_chars(normalized) <= 60 and not SENTENCE_END_RE.search(normalized)
+    return count_chars(normalized) <= 60 and not re.search(r"[。！？!?；;，,]|\.\s*$", normalized)
+
+
+def heading_level(title: str, path: dict[int, str]) -> int:
+    if re.match(rf"{ORDINAL}节", title):
+        return 2
+    if re.match(CN_LIST, title):
+        # 一、 and （一） can be journal headings or subordinate thesis headings.
+        base = 0
+        if re.match(CHAPTER, path.get(1, "")):
+            base = 2 if re.match(rf"{ORDINAL}节", path.get(2, "")) else 1
+        return base + (2 if title.startswith(("（", "(")) else 1)
+    if number := re.match(r"\d+(?:[.．]\d+)+", title):
+        return 1 + len(re.findall("[.．]", number[0]))
+    if re.match(r"\d+[、.．]", title):
+        parents = [k for k, label in path.items() if re.match(rf"(?:{CN_LIST}|{CHAPTER}|{ORDINAL}节)", label)]
+        return 1 + max(parents, default=0)
+    return 1
 
 
 def looks_like_caption(text: str) -> bool:
@@ -431,7 +461,10 @@ def looks_like_caption(text: str) -> bool:
     normalized = re.sub(r"\s+", " ", text or "").strip()
     if not CAPTION_RE.match(normalized):
         return False
-    return count_chars(normalized) <= 60 and not SENTENCE_END_RE.search(normalized[:-1])
+    tail = CAPTION_RE.sub("", normalized).strip()
+    if re.match(r"(?:中|所示|给出|显示|表明|反映|列出|展示|说明|可见|可以看出|对比了|比较了|呈现了|记录了|shows?\b)", tail, re.I):
+        return False
+    return count_chars(normalized) <= 60 and not re.search(r"[。！？!?；;，,]", normalized[:-1])
 
 
 def infer_section_type(text: str) -> SectionType:
@@ -440,14 +473,15 @@ def infer_section_type(text: str) -> SectionType:
         return "other"
     if re.match(r"^(摘要|中文摘要|Abstract)([:：].*)?$", compact, re.I):
         return "abstract"
-    if re.match(r"^(关键词|关键字|Keywords?)[:：]?", compact, re.I):
+    if re.match(r"^(关键词|关键字|Keywords?)(?:[:：]|$)", compact, re.I) or re.match(
+        r"^(关键词|关键字|Keywords?)\s+.*[；;、]", text, re.I):
         return "keywords"
     if re.match(r"^(结论|总结|结束语|展望|Conclusion)([:：].*)?$", compact, re.I):
         return "conclusion"
-    if re.fullmatch(r"(?:(?:第[一二三四五六七八九十\d]+章|\d+(?:\.\d+)*[.、]?)?)(参考文献|References)[:：]?", compact, re.I):
+    if re.fullmatch(rf"(?:{CHAPTER}|{CN_LIST}|\d+(?:\.\d+)*[.、]?)?(参考文献|References|Bibliography)[:：]?", compact, re.I):
         return "references"
     if looks_like_numbered_heading(text) or re.fullmatch(
-        r"绪论|引言|前言|研究背景|研究方法|材料与方法|研究结果|结果与讨论|讨论|Introduction|Methods|Results|Discussion",
+        r"绪论|引言|前言|研究背景|文献综述|研究设计|研究方法|材料与方法|方法|实验设计|结果|研究结果|结果与讨论|讨论|结论与展望|Introduction|Methods|Results|Discussion",
         compact, re.I
     ):
         return "chapter_title"
@@ -457,11 +491,11 @@ def infer_section_type(text: str) -> SectionType:
 def is_standalone_heading(text: str, section_type: SectionType) -> bool:
     compact = re.sub(r"\s+", "", text or "")
     if section_type == "abstract":
-        return bool(re.fullmatch(r"摘要|中文摘要|Abstract", compact, re.I))
+        return bool(re.fullmatch(r"(?:摘要|中文摘要|Abstract)[:：]?", compact, re.I))
     if section_type == "keywords":
         return bool(re.fullmatch(r"关键词|关键字|Keywords?[:：]?", compact, re.I))
     if section_type == "conclusion":
-        return bool(re.fullmatch(r"结论|总结|结束语|展望|Conclusion", compact, re.I))
+        return bool(re.fullmatch(r"(?:结论|总结|结束语|展望|Conclusion)[:：]?", compact, re.I))
     if section_type == "references":
         return True
     return False
@@ -479,21 +513,19 @@ def is_detectable(section_type: SectionType) -> bool:
     return section_type in ("abstract", "body", "conclusion")
 
 
-def is_toc_entry(text: str) -> bool:
+def is_toc_entry(text: str, in_toc=False) -> bool:
     compact = re.sub(r"\s+", "", text or "")
     if not compact:
         return False
     if re.fullmatch(r"目录|目次|TableofContents", compact, re.I):
         return True
+    if len(compact) > 200 or SENTENCE_END_RE.search(compact):
+        return False
+    if re.search(r"(?:\.{3,}|…{2,}|·{3,}|⋯+)(?:[ivxlcdm]+|\d+)$", compact, re.I):
+        return True
     if re.match(r"^(目录|目次)", compact) and re.search(r"(?:摘要|Abstract|第[一二三四五六七八九十百千万\d]+章|[0-9]+(?:\.[0-9]+){1,4})", compact, re.I):
         return True
-    return bool(
-        re.match(
-            r"^(摘要|Abstract|ABSTRACT|第[一二三四五六七八九十百千万\d]+章|[0-9]+(?:\.[0-9]+){1,4}).{0,80}(?:[ivxlcdm]+|\d+)$",
-            compact,
-            re.I,
-        )
-    )
+    return in_toc and bool(re.search(r"(?:\s+[ivxlcdm]+|\d+)$", text, re.I))
 
 
 def is_cover_or_metadata(text: str) -> bool:
@@ -529,13 +561,11 @@ def is_non_content_text(text: str, section_type: SectionType | None = None) -> b
         return True
     if is_toc_entry(normalized):
         return True
-    if re.match(r"^(?:关键词|关键字|Keywords?)[:：]?", compact, re.I):
+    if re.match(r"^(?:关键词|关键字|Keywords?)(?:[:：]|$)", compact, re.I):
         return True
     if re.fullmatch(r"参考文献|References", compact, re.I):
         return True
     if looks_like_numbered_heading(normalized):
-        return True
-    if count_chars(normalized) <= 60 and re.match(r"^(?:\([一二三四五六七八九十\d]+\)|（[一二三四五六七八九十\d]+）|[一二三四五六七八九十\d]+[、.．])", normalized) and not re.search(r"[。！？!?；;，,：:]", normalized):
         return True
     if looks_like_caption(normalized):
         return True
@@ -608,80 +638,131 @@ def segment_prose(text: str, max_chars: int) -> list[str]:
     return result[::-1]
 
 
-def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK, *, adaptive: bool = True) -> list[Chunk]:
+def build_chunks(text: str, max_chars: int = MAX_CHARS_PER_CHUNK, *, adaptive: bool = True,
+                 roles=None, markdown=False, excluded=None, short_sections=None) -> list[Chunk]:
     paragraphs = normalize_paragraphs(text)
     chunks: list[Chunk] = []
-    current_title = ""
+    path = {}
     current_type: SectionType = "body"
     expect_keyword_payload = False
     before_main = True
     in_toc = False
+    declaration = False
+    tail = fence = ""
+    roles = roles or {}
+
+    def skip(reason):
+        if excluded is not None:
+            excluded[paragraph_id] = reason
 
     for paragraph_id, paragraph in enumerate(paragraphs, 1):
-        if current_type == "references":
-            continue
-        inferred = infer_section_type(paragraph)
-        compact = re.sub(r"\s+", "", paragraph)
+        role = roles.get(paragraph_id)
+        if markdown:
+            if fence:
+                if re.fullmatch(re.escape(fence[0]) + "{%d,}" % len(fence), paragraph):
+                    fence = ""
+                skip("Markdown 代码块")
+                continue
+            if marker := re.match(r"^\x60{3,}|^~{3,}", paragraph):
+                fence = marker[0]
+                skip("Markdown 代码块")
+                continue
+            if paragraph.startswith("|") and paragraph.count("|") >= 2:
+                skip("Markdown 表格行")
+                continue
+            if marked := re.match(r"^(#{1,6})\s+(.+?)(?:\s+#+)?$", paragraph):
+                role, paragraph = len(marked[1]), marked[2]
 
-        if re.fullmatch(r"目录|目次|TableofContents", compact, re.I):
+        if role in ("toc", "caption", "title"):
+            skip({"toc":"目录条目", "caption":"图表题注", "title":"论文题名"}[role])
+            continue
+        in_table = role == "table"
+        inferred = "body" if in_table else infer_section_type(paragraph)
+        compact = re.sub(r"\s+", "", paragraph)
+        heading = isinstance(role, int) or inferred == "chapter_title"
+        standalone = is_standalone_heading(paragraph, inferred)
+
+        if inferred == "other":
             in_toc = True
             expect_keyword_payload = False
-            current_type = "other"
+            path.clear()
+            current_type = "body"
+            skip("目录标题")
             continue
-
-        if inferred == "chapter_title":
-            if in_toc and is_toc_entry(paragraph):
-                continue
-            in_toc = False
-            before_main = False
-            current_title = paragraph[:120]
-            current_type = "conclusion" if re.search(r"结论|总结|展望|Conclusion", paragraph, re.I) else "body"
-            expect_keyword_payload = False
+        if not in_table and not isinstance(role, int) and is_toc_entry(paragraph, in_toc):
+            skip("目录条目")
             continue
-
-        section_type = "keywords" if inferred == "body" and expect_keyword_payload else inferred if inferred != "body" else current_type
-        standalone = is_standalone_heading(paragraph, inferred)
-        if standalone and inferred in ("abstract", "keywords", "conclusion", "references"):
-            current_title = paragraph[:120]
-            expect_keyword_payload = inferred == "keywords"
-            current_type = "body" if inferred == "keywords" else inferred
-            if inferred in ("abstract", "conclusion", "references"):
-                in_toc = False
-            if inferred in ("abstract", "conclusion"):
-                before_main = False
-            continue
-        if inferred != "keywords" or not standalone:
-            expect_keyword_payload = False
-
         if in_toc:
-            if is_toc_entry(paragraph) or not SENTENCE_END_RE.search(normalize_style(paragraph)):
+            if inferred == "references" or TAIL_HEADING.fullmatch(paragraph) or (
+                    not heading and inferred == "body" and not re.search(r"[。！？!?；;]|\.(?:\s|$)", paragraph)):
+                skip("目录条目")
                 continue
-            in_toc = False
-            current_type = section_type = "body"
-        if inferred == "keywords":
-            current_type, current_title = "body", ""
+            # Plain-text contents can list several headings without page numbers.
+            if isinstance(role, int) or (not heading and not standalone):
+                in_toc = False
+        if not in_table and not SENTENCE_END_RE.search(paragraph) and not paragraph.endswith("."):
+            if inferred == "references":
+                tail = "参考文献"
+            elif match := TAIL_HEADING.fullmatch(paragraph):
+                tail = "附录" if re.match(r"附\s*录|Appendix", match[1], re.I) else "致谢或文末成果"
+        if tail:
+            skip(tail)
             continue
-        if not is_detectable(section_type):
+        if not in_table and re.fullmatch(r".{0,32}(?:原创性声明|独创性声明|使用授权书|版权授权书)", compact):
+            declaration = True
+            skip("声明或授权书")
             continue
-        if before_main and is_cover_or_metadata(paragraph):
+        if declaration and not heading and inferred == "body":
+            skip("声明或授权书")
+            continue
+        declaration = False
+        if inferred == "keywords" or (expect_keyword_payload and inferred == "body" and not heading):
+            expect_keyword_payload = standalone
+            current_type = "body"
+            path.clear()
+            skip("关键词")
+            continue
+        expect_keyword_payload = False
+        if not in_table and not isinstance(role, int) and looks_like_caption(paragraph):
+            skip("图表题注")
             continue
 
-        stripped = strip_section_label(paragraph, section_type)
-        if is_non_content_text(stripped, section_type):
+        if heading or standalone:
+            level = role if isinstance(role, int) else heading_level(paragraph, path)
+            path = {k:v for k,v in path.items() if k < level}
+            path[level] = paragraph[:120]
+            current_type = "abstract" if inferred == "abstract" else (
+                "conclusion" if re.search(r"结论|总结|展望|Conclusion", paragraph, re.I) else "body")
+            before_main = False
+            skip("章节标题")
             continue
+        if before_main and inferred == "body" and not in_table and is_cover_or_metadata(paragraph):
+            skip("封面或元数据")
+            continue
+        if inferred in ("abstract", "conclusion"):
+            current_type = inferred
+            path = {1:"摘要" if inferred == "abstract" else "结论"}
+        section_type = current_type
+        stripped = strip_section_label(paragraph, inferred)
         before_main = False
 
         if count_chars(stripped) < REPORT_FRAGMENT_MIN_CHARS:
+            if short_sections is not None:
+                short_sections[paragraph_id] = " › ".join(path.values()) or "正文"
+            skip(f"短段（少于 {REPORT_FRAGMENT_MIN_CHARS} 个非空字符）")
             continue
         offset = count_chars(paragraph) - count_chars(stripped)
         split = segment_prose if adaptive else split_paragraph
-        for piece in split(stripped, max_chars=max_chars):
+        pieces = split(stripped, max_chars=max_chars)
+        if re.sub(r"\s+", "", "".join(pieces)) != re.sub(r"\s+", "", stripped):
+            raise ValueError(f"第 {paragraph_id} 段分片与原文不一致")
+        for piece in pieces:
             char_count = count_chars(piece)
             chunks.append(
                 Chunk(
                     chunkId=f"chunk-{len(chunks) + 1:04d}",
                     sectionType=section_type,
-                    sectionTitle=current_title or None,
+                    sectionTitle=" › ".join(path.values()) or None,
                     text=piece,
                     charCount=char_count,
                     importance=importance_for(section_type),
@@ -757,7 +838,10 @@ def _scan_source(
         text, metadata = document.view(include_tables)
     else:
         raise ValueError("仅支持 DOCX、UTF-8 TXT 或 Markdown 文件")
-    chunks = build_chunks(text, max_chars=max_chars)
+    reasons, short_sections = {}, {}
+    chunks = build_chunks(text, max_chars=max_chars, markdown=path.suffix.lower() == ".md",
+                          roles=document.paragraph_roles(include_tables) if document else None,
+                          excluded=reasons, short_sections=short_sections)
     paragraphs = normalize_paragraphs(text)
     by_paragraph = {}
     for c in chunks:
@@ -770,7 +854,9 @@ def _scan_source(
             raise ValueError("分段字符统计超出来源段落")
         if included < n:
             exclusions.append({"paragraphId": i, "excludedChars": n - included,
-                "reason": "段内标题标签" if included else "正文筛选（标题/目录/参考文献及其后/元数据/短段等）"})
+                "reason": "段内标题标签" if included else reasons[i]})
+            if i in short_sections:
+                exclusions[-1]["shortSection"] = short_sections[i]
     table_chars = metadata.get("excludedTableChars", 0)
     total = sum(map(count_chars, paragraphs)) + table_chars
     analyzed = sum(by_paragraph.values())
@@ -781,7 +867,7 @@ def _scan_source(
         "analyzedParagraphs": len(by_paragraph), "excludedTableChars": table_chars,
         "excludedTableParagraphs": metadata.get("excludedTableParagraphs", 0),
         "excludedSections": exclusions,
-        "scope": "已提取的正文区域文字（含默认排除的表格）；页眉页脚、批注、脚注及非文字图片不在统计分母内。参考文献标题及后续内容默认排除。",
+        "scope": "已提取的正文区域文字（含默认排除的表格）；页眉页脚、批注、脚注及非文字图片不在统计分母内。参考文献、附录、致谢等文末部分默认排除。",
     }
     if total - analyzed != table_chars + sum(x["excludedChars"] for x in exclusions):
         raise ValueError("纳入与排除字符统计不一致")
@@ -882,7 +968,7 @@ def summarize_local(scan: dict, results: list[dict]) -> tuple[list[dict], dict]:
         section = section_name(c)
         s = sections.setdefault(section, {"chars":0,"sum":0.0})
         s["chars"]+=n; s["sum"]+=n*value
-        entries.append({k:c[k] for k in ("chunkId","paragraphId","start","end","charCount")} |
+        entries.append({k:c[k] for k in ("chunkId","paragraphId","start","end","charCount","sectionTitle","sectionType")} |
                        {"styleScore":value,"risk":risk,"signals":r["signals"],"strategy":strategy})
     for s in sections.values():
         s["styleScore"]=round(s.pop("sum")/s["chars"],6)

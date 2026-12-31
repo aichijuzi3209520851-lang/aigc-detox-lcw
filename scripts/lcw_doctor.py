@@ -65,7 +65,8 @@ def inspect(root=ROOT):
         json.loads((root / "configs/lcw_rules.json").read_text("utf8"))
     except (OSError, IndexError, ValueError, SyntaxError) as exc:
         issues.append(str(exc))
-    for file in ("lcw_edit", "lcw_review", "lcw_workflow", "lcw_scoring", "lcw_facts",
+    for file in ("lcw_chapters", "lcw_sheet", "lcw_proposals",
+                 "lcw_edit", "lcw_review", "lcw_workflow", "lcw_scoring", "lcw_facts",
                  "lcw_strategy", "lcw_pdf", "lcw_io", "lcw_document", "lcw_html", "lcw_semantics"):
         if not (root / "scripts" / (file + ".py")).is_file():
             issues.append(f"缺少 {file}.py")

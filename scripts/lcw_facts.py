@@ -15,10 +15,14 @@ NUMBER = r"(?<![\d.])[+\-−]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[
 NUMBER_RE = re.compile(NUMBER)
 # Match the number *together* with a recognized unit. This is a conservative
 # audit, not a unit converter: rewriting 1000 mg as 1 g still requires review.
+_COUNTERS = "套 台 位 名 组 例 份 次 批 项 所 个 种 班 年 天 小时".split()
 _UNITS = ("百分点 微克 毫克 千克 公斤 克 千米 公里 厘米 毫米 微米 纳米 米 毫秒 微秒 分钟 秒 "
           "千赫兹 兆赫兹 吉赫兹 赫兹 摄氏度 % ％ ‰ °C ℃ kg mg µg μg ug g km cm mm µm μm nm m "
           "GHz MHz kHz Hz dBm dB mV kV V mA µA μA A mW kW W ms µs μs ns s "
-          "kPa MPa Pa mL µL μL L Mbps Gbps KB MB GB").split()
+          "kPa MPa Pa mL µL μL L Mbps Gbps KB MB GB km² m² m³ mg/L m/s").split() + _COUNTERS
+CN_QUANTITY_RE = re.compile(
+    r"(?<![零〇一二两三四五六七八九十百千万亿])([零〇一二两三四五六七八九十百千万亿]{1,16})\s*("
+    + "|".join(_COUNTERS + ["分钟", "秒", "毫秒", "毫克", "千克", "厘米", "毫米", "米", "克"]) + ")")
 QUANTITY_RE = re.compile("(" + NUMBER + r")\s*(" +
                          "|".join(re.escape(u) for u in sorted(_UNITS, key=len, reverse=True)) +
                          r")(?![A-Za-zµμ])")
@@ -63,6 +67,7 @@ def facts(text, protect=()):
     body = NARRATIVE_RE.sub(author_year, body)
     numbers = Counter(normalized_number(n) for n in NUMBER_RE.findall(body))
     quantities = Counter(_quantity(n, u) for n, u in QUANTITY_RE.findall(body))
+    quantities.update(n + u for n, u in CN_QUANTITY_RE.findall(body))
     models = Counter(MODEL_RE.findall(body))
     for term in set(protect):
         if term and term in text:

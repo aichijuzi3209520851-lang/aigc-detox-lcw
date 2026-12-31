@@ -124,11 +124,17 @@ def compact_advice(plan):
 # Lexical meaning-change flags are advisory, deliberately not semantic equivalence.
 # Group synonyms so ordinary wording changes in the same category do not warn.
 _SEMANTIC_MARKERS = {
+    "统计差异否定": r"(?:并无|未见|未发现|没有|无|不存在)(?:统计学)?显著(?:性)?差异|差异(?:并)?不显著|不具有统计学意义",
+    "时间限定": r"目前来看，当前|目前现阶段|现阶段目前|现今|目前|当前|现阶段|迄今|截至|此前|至今",
+    "趋势与范围": r"呈.{0,10}趋势|主要存在|部分样本|仅适用于|不代表",
     "否定及不可用": r"未能|未发现|未达到|尚未验证|未验证|未通过|[未不](?=启动|执行|运行|完成|满足|允许|接收|发送|成功|合格|可用|稳定)|不支持|不适用|不能|无法|没有|并非|\b(?:not|cannot|never|no longer)\b",
     "不确定及待核实": r"可能|或许|初步|推测|尚待|有待|不确定|\b(?:may|might|possibly|preliminary|uncertain)\b",
     "确定性及强结论": r"必然|一定|已经证实|证明了|完全解决|\b(?:definitely|always|proves?|confirmed)\b",
     "上行及增加": r"增加|增长|提高|提升|上升|\b(?:increase[sd]?|increasing|improve[sd]?|rise[sn]?)\b",
     "下行及减少": r"降低|减少|下降|衰减|\b(?:decrease[sd]?|reduce[sd]?|reduction|decline[sd]?)\b",
+    # A conservative signal, not full semantic entailment. Match an adverb before
+    # a predicate, not lexical components such as 首都、成都、均值、平均.
+    "逐项全称判断": r"(?<![首成京古定])(?:都|(?<!平)均)(?=(?:明显|显著|较少|更|不|未|是|有|能|可|应|会|需|缺|具|表明|显示|观察|出现|达到|满足|呈|增加|减少|提高|降低|完成|参与|支持|适用|采用|使用|认为|关注|接受))",
     "适用条件及范围": r"仅在|只有|仅限|除非|前提|限制条件|\b(?:only if|unless|limited to|provided that)\b",
     "因果关系": r"导致|由于|引起|因此|\b(?:causes?|due to)\b",
     "相关关系": r"相关性|与.{0,12}相关|\b(?:associated with|correlat(?:es?|ion))\b",

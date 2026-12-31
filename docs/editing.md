@@ -1,10 +1,70 @@
 # 可选编辑与前后复检
 
+新增的全称判断（如把列举改成“各项都明显……”）可能扩大结论。章节审阅遇到能识别的这类候选会整段保留，请作者核对逐项依据，或改回原有限定。另一项论断后的引用不能用来证明前一项。两类核对都是提示，不能替代原始研究材料。
+
 如果你只想看看自己的文章是否有需要复读的地方，完成默认自检就可以。下面是另一条**需要明确确认**的工作流程，适用于希望对具体措辞作调整的 Word 用户。原稿始终保留。
 
-## 1. 明确修改内容
+## 按章拟改和审阅
 
-工具不内置语言模型，也不自动生成替换。先阅读改前报告中的实际表达线索和 [润色策略指南](润色策略指南.md)，仅处理经作者判断确有问题的内容。你可以自己拟定，或在机构允许且你已经知晓第三方的数据政策后，请有授权的助手提供具体建议。每项建议应由你核对是否保留事实、原意和论证，而不是为了改变检测分数。
+在真实安装源目录的 PowerShell 运行。所有示例中的原稿、材料、计划、预检和副本路径均须替换为本次文件，新建的文件不能与已有文件同名。
+
+```powershell
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$r = python -B scripts/lcw_chapters.py prepare "原稿.docx" --comments --out-dir report | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $r.reviewPath) { throw '请核对改前报告' }
+$r | ConvertTo-Json -Depth 6
+```
+
+1. 打开 `$r.reviewPath`。核对改前 HTML/PDF 的范围与章节。文稿指纹就像快递单号，用来核对你审过的文件和稍后处理的文件是否相符。审阅编号取非空非表格段，从 1 开始，标题也占号。未纳入的段落不会自行进入计划。少于 24 个非空白字符的正文若含材料缺口，会单独提问并标注不计分。
+2. 逐节看原文、候选、理由、核查项和需要作者回答的问题。每个章节包以 4,000 个非空白字符为目标，整段不拆，过长段单独成包。相邻文字仅作参考，不重复计入。报告中的短片段和编辑所用完整段落有不同用途。保留项可展开阅读。手动换行、制表符所在的候选段留给作者处理。
+3. `--comments` 可省略。它会另存一份带段落批注的审阅稿，跳过的复杂结构列在页面上。不要把这份审阅稿当成后续命令的原稿。未保存的浏览器选择在刷新后可能丢失。
+4. 在页面逐项选择或批量处理本节尚未决定的项目。单项拒绝优先。所有可改项都作出决定后点击“导出审阅决定”，在本机保存 `审阅决定.json`。该文件只含审阅指纹和段号。用实际下载路径生成计划。
+
+```powershell
+python -B scripts/lcw_chapters.py select "原稿.docx" $r.folder --decisions "审阅决定.json" --out "修改计划.json"
+```
+
+若作者已通过对话明确给出了整套选择，也可不用下载文件。以下为合成操作示例，假设作者接受其余拟改项、拒绝第 3 段。只能选择 `$r.suggest` 中的段号。也可用 `--accept 2 5 --reject 3` 逐项列全。
+
+```powershell
+python -B scripts/lcw_chapters.py select "原稿.docx" $r.folder --expected-review-sha256 $r.reviewSha256 --accept-all --reject 3 --out "修改计划.json"
+```
+
+两条 select 命令只选一条。`NO_EDITS` 表示原稿不动，不能把空计划交给 apply。`PREFLIGHT_REQUIRED` 时直接进入下文第 2 步。选择、预检和最终授权是三件事。缺章节包、审阅页内容变动、错版、遗漏或重复选择都需重新核对，不得用旧选择套新内容。
+
+### 用真实材料补充建议
+
+先运行一次 prepare。需要助手通读时，必须获准读取当前论文及相关资料。下例为字段示意，按实际原稿填写，只保留用到的列表。保存为独立 UTF-8 JSON，再运行带 `--notes` 的 prepare，使用本次新目录重新审阅。不要编辑已生成的包。
+
+```json
+{
+  "sourceSha256": "填写本次 prepare 输出的 sourceSha256",
+  "reviewedParagraphs": [2, 3, 5],
+  "evidence": [
+    {"paragraphId": 2, "claim": "原段中的完整论断", "source": "作者提供的记录名称", "locator": "页码或表格行号", "excerpt": "原始摘录"}
+  ],
+  "questions": [
+    {"paragraphId": 3, "sourceText": "整段原文", "reason": "缺少比较依据", "question": "请提供两组的原始记录和对应条件。"}
+  ],
+  "suggestions": [
+    {"paragraphId": 5, "sourceText": "整段原文", "replacementText": "拟改后的完整段落", "reason": "具体表达问题及处理理由", "checks": ["需要逐一核对的对象、条件和结论"]}
+  ]
+}
+```
+
+```powershell
+$r = python -B scripts/lcw_chapters.py prepare "原稿.docx" --notes "材料与意见.json" --out-dir report --protect-terms "需保护的术语" | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $r.reviewPath) { throw '请检查材料、原文和段号' }
+```
+
+- `reviewedParagraphs` 用于声明已按顺序通读的全部纳入段号，须和索引一致。仅补局部材料时省略，不能声称已完整通读。程序能核对编号，无法证明实际阅读。
+- 材料须对应原段的具体论断。来源和位置作为文字保存，不自动打开。摘录只供核实，不自动写入正文。命中材料索引仍需检查原始证据，尤其是比较对象、时间和限定词。缺记录时明确向作者提问，当前段不动。
+- 原段文字从包内 `sourceText` 取。一个段号最多提供一个建议或问题。其他段仍保留本地判断。拟改不能覆盖未解决的材料缺口。只将作者指定的专业术语传给保护参数。整段建议保留章节称谓、事实、数值、单位和引文，语义提醒须逐项处理。
+- 章节计划每次都要携带原预检和确认前的摘要。执行后检查流程收据中的 `chapterReview`、`authorReviewStatus`，并按 [复检说明](../references/workflow.md) 区分报告齐全、作者待审和材料待补。第三方记录见 [报告格式](report_format.md)。
+
+## 1. 已有手工计划时
+
+直接有确切的原句和拟改句时，也可沿用下面的手工流程。只改经作者核实确有必要的内容。请先阅读 [润色策略指南](润色策略指南.md)。
 
 在本机新建 UTF-8 的 `修改计划.json`，记录候选原句和拟替换文字，完整预检后再集中确认：
 

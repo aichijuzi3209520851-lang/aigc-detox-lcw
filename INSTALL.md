@@ -79,11 +79,20 @@ Get-Content -LiteralPath (Join-Path $target 'SKILL.md') -TotalCount 8
 本机文件路径：D:\论文\初稿.docx
 ```
 
-Agent 先自检，输出本地报告、可核对的段落提示和对应的润色策略建议。若用户需要改善写作，先提出具体修改并进行预检，用户确认后另存新的 Word，自动生成改前、改后 HTML/PDF 报告与前后对比 HTML/JSON；仅在全部报告存在、流程状态 COMPLETE 后交付。本工具不自动生成替换文字，也不承诺降低任何外部检测平台的数值。请始终由作者通读全文并核对事实。
+仅检查时使用原有 detect 入口。希望改善 DOCX 写作时，先按 [章节指南](docs/editing.md) 用 `prepare` 生成改前报告、审阅页和章节包，通读核对后再选择、预检、确认、另存新稿并复检。文章和研究材料须由作者明确指定，不读旧文。请作者亲自核实最终稿，不承诺任何检测结果。
+
+在实际安装源目录验收 rc8 的章节入口。此命令只用随包虚构示例，示例有待补问题，可能没有可接受的替换。
+
+```powershell
+python -B scripts/lcw_doctor.py --clients
+python -B scripts/lcw_chapters.py prepare "examples/合成演示文稿.docx" --comments --out-dir report
+```
+
+确认版本、解释器和 `currentSource`。打开终端给出的 `reviewPath`，检查章节、提问、逐段 HTML/PDF 与单独的批注副本。需要实际演练整套另存流程，可运行 `python -B benchmarks/evaluate_chapters.py report/合成验收新目录`，目标目录须全新。演练只对程序内置的虚构文本模拟选择。远端 main 可能还没有本地候选功能，升级时先看 `--version`，不要用旧文件覆盖候选。
 
 也可以说“小橘，只出报告，不改稿”或“小橘，对比修改前后的文字和事实变化”。**不用上传论文给维护者；** 若 Agent 本身需要读取文稿或调用云模型，先说明其数据处理方式并取得必要授权。
 
-### rc7 只读诊断与迁移
+### rc8 只读诊断与迁移
 
 在实际项目根目录运行 `python -B scripts/lcw_doctor.py` 检查解释器、技能 ID、版本和核心模块。加 `--clients` 后，只核对上表候选目录中的新旧两个技能名称。结果包含本机路径，不要公开发送。文件和依赖正常时 `ok` 为真。若 `otherSources` 非零，先查明哪些入口仍指向另一目录。客户端是否已识别仍要开新会话验证。
 

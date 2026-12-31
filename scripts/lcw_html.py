@@ -170,6 +170,28 @@ def comparison_scope(before, after):
             "warnings": warnings, "authorshipInference": False}
 
 
+def external_html(record):
+    title = "<h2>第三方检测记录</h2>"
+    if not record or record["status"] == "NOT_PROVIDED":
+        return title + "<p>未提供第三方报告。未自动送检，无法推断第三方结果。</p>"
+    note = "<p>由作者从报告转录，工具未独立核验。以下数据与本地风格分分开记录，请核对原报告及检测范围。</p>"
+    warning = ""
+    if record["issues"]:
+        warning = '<p class="note"><b>记录不完整</b>　' + html.escape("。".join(record["issues"])) + "</p>"
+    rows = []
+    for side, name in (("before", "改前"), ("after", "改后")):
+        if side in record:
+            row = record[side]
+            cells = (name, row["platform"], row["version"], row["metric"],
+                     f'{row["value"]} {row["unit"]}', row["reportRef"])
+            rows.append("<tr>" + "".join(f"<td>{html.escape(v)}</td>" for v in cells) + "</tr>")
+    if not rows:
+        return title + note + warning
+    return (title + note + warning + "<table><thead><tr><th>文稿</th><th>平台</th><th>版本</th>"
+            "<th>指标</th><th>报告值</th><th>报告出处</th></tr></thead><tbody>"
+            + "".join(rows) + "</tbody></table>")
+
+
 def comparison_html(folder, before, after, diff, before_lines=(), after_lines=(), *, all_before=(), all_after=()):
     esc = html.escape
     def href(report, name):
@@ -248,6 +270,7 @@ del{{background:#ffdfdf;color:#8c2424}} ins{{background:#d8f3e0;color:#17582e;te
 <p>覆盖范围以各报告为准，未纳入的文字不等于低提示；低分不证明人工写作，高分不证明 AI 写作。覆盖变化时不能只比较分数。</p>
 <p>改前：<a href="{href(before, "htmlPath")}">逐段 HTML 报告</a> · <a href="{href(before, "pdfPath")}">PDF 报告</a></p>
 <p>改后：<a href="{href(after, "htmlPath")}">逐段 HTML 报告</a> · <a href="{href(after, "pdfPath")}">PDF 报告</a></p>
+{external_html(diff.get("external"))}
 <h2>事实及内容复核：{esc(diff["verdict"])}</h2><ul>{problems}</ul>
 <p>以下为规则识别到的文本差异；可能受格式、重复次数或语境影响，不代表事实一定错误。</p>
 <table><thead><tr><th>保护内容</th><th>改后缺少</th><th>改后新增</th></tr></thead><tbody>{fact_rows}</tbody></table>

@@ -1,5 +1,12 @@
-"""Reject output paths that point to inputs, including hard links on Windows."""
+"""Shared validation for local JSON and output paths."""
 from pathlib import Path
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("JSON 有重复字段")
+    return result
 
 
 def require_distinct_output(output, *protected, fresh=False):

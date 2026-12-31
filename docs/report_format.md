@@ -1,5 +1,34 @@
 # 怎样读自检报告
 
+## rc8 章节审阅与第三方记录
+
+使用 [章节审阅](editing.md) 时，改前目录另有 `章节审阅.html`、`审阅索引.json`、`章节-001.json` 等分包及可选的 `审阅批注.docx`。索引的 `paragraphIds` 与报告纳入范围和需核实的短段对应，`shortReview` 只用于提问，不计分。`materials` 按论断列出处和位置，摘录在对应包中，`pending` 列出待补问题。标题层次见 `segments[].sectionTitle`，排除原因见 `coverage.excludedSections`。分包包含整段文字和相邻上下文，切勿公开。
+
+编辑结果中的 `chapterReview` 分别记录接受、拒绝和待核段号。`authorReviewStatus=MATERIALS_PENDING` 表示还有未解决的问题，`AUTHOR_REVIEW_REQUIRED` 表示仍须作者核实。仅报告产物的完整度由 `workflowStatus` 表示。仅拿两稿补检不能还原以前的决策，请同时保留原计划、预检与审阅页。
+
+### 作者已经取得两份第三方报告时
+
+先从同一对稿件的流程结果取得原稿和副本的 SHA-256 指纹。请作者核对报告对应的文稿、检测范围、日期与计量口径，再逐项照录。下列空模板的 `null` 要替换为报告原数值，零也须照实保留，不能把没有的数据填成零。单位为 % 时填百分制数值，百分号另填在单位字段。出处可以写报告编号、日期和页码，不用提交报告全文。
+
+```json
+{
+  "before": {
+    "sourceSha256": "", "platform": "", "version": "", "metric": "",
+    "unit": "", "value": null, "reportRef": ""
+  },
+  "after": {
+    "outputSha256": "", "platform": "", "version": "", "metric": "",
+    "unit": "", "value": null, "reportRef": ""
+  }
+}
+```
+
+```powershell
+python -B scripts/lcw_workflow.py "原稿.docx" "修改后-待复核.docx" --external "第三方转录.json"
+```
+
+对比 HTML 独立列出平台记录，对比 JSON 使用 `external`，流程结果使用 `externalStatus`。未提供时为 `NOT_PROVIDED`，同口径双侧记录为 `RECORDED`，仅表示转录，`verified=false`。只拿到一侧就只填该侧，不伪造另一侧。缺一侧、指纹不符或平台、版本、指标、单位不一致时，保留可核对项并标为 `INCOMPLETE`，退出非零。不得把这些数字并入本地分数。程序不自动登录、上传、读取出处所指文件或代为验证平台真实性。
+
 报告用于帮助你有重点地阅读全文。先打开 HTML 或 PDF，确认标题、统计范围、正文字符数以及片段数与本次输入相符。
 
 ## 三种容易混淆的读数

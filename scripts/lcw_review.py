@@ -72,8 +72,8 @@ def aligned(before, after):
         yield from zip_longest(range(left, j), range(right, b))
 
 
-def analyze(lines):
-    chunks = [chunk_to_dict(c) for c in build_chunks("\n".join(lines))]
+def analyze(lines, *, roles=None):
+    chunks = [chunk_to_dict(c) for c in build_chunks("\n".join(lines), roles=roles)]
     scores = score_chunks(chunks) if chunks else []
     return analysis_metrics(chunks, scores)
 
@@ -140,6 +140,8 @@ def _extra_positions(body, lines):
 
 
 def compare_snapshots(left, right, protect=(), *, metrics=None):
+    if metrics is None:
+        metrics = tuple(analyze(doc.body, roles=doc.paragraph_roles()) for doc in (left, right))
     return compare(left.body, right.body, protect,
                    all_before=left.paragraphs, all_after=right.paragraphs,
                    positions=(left.table_positions, right.table_positions), metrics=metrics)
